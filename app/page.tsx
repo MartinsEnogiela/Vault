@@ -54,6 +54,48 @@ export default function VaultPage(){
  const [vaultGroups,setVaultGroups]=useState<LocalGroup[]>([]); const [groupActivities,setGroupActivities]=useState<LocalActivity[]>([]);
  const [showGroupEditor,setShowGroupEditor]=useState(false); const [groupName,setGroupName]=useState(''); const [groupDescription,setGroupDescription]=useState(''); const [groupStage,setGroupStage]=useState<LearningStage>('Preclinicals'); const [groupCourses,setGroupCourses]=useState<string[]>(['Anatomy']); const [groupVisibility,setGroupVisibility]=useState<'private'|'discoverable'>('private');
  const [activeGroupId,setActiveGroupId]=useState<string|null>(null); const [mcqQuestions,setMcqQuestions]=useState<LocalMCQ[]>([]); const [mcqAttempts,setMcqAttempts]=useState<LocalMCQAttempt[]>([]); const [assessmentActivityId,setAssessmentActivityId]=useState<string|null>(null); const [showAssessmentBuilder,setShowAssessmentBuilder]=useState(false); const [showAssessmentAttempt,setShowAssessmentAttempt]=useState(false); const [mcqPrompt,setMcqPrompt]=useState(''); const [mcqKind,setMcqKind]=useState<'single'|'multiple'|'true_false'|'matching'|'fill_blank'|'practical'|'image_identification'>('single'); const [mcqMatchingPairs,setMcqMatchingPairs]=useState([{left:'',right:''},{left:'',right:''},{left:'',right:''}]); const [mcqStationTitle,setMcqStationTitle]=useState(''); const [mcqStationInstructions,setMcqStationInstructions]=useState(''); const [mcqStationDuration,setMcqStationDuration]=useState(5); const [mcqChecklistItems,setMcqChecklistItems]=useState<string[]>(['','']); const [mcqImageData,setMcqImageData]=useState(''); const [mcqCorrectText,setMcqCorrectText]=useState(''); const [mcqCorrectIndices,setMcqCorrectIndices]=useState<number[]>([0]); const [mcqOptions,setMcqOptions]=useState(['','','','']); const [mcqCorrectIndex,setMcqCorrectIndex]=useState(0); const [mcqExplanation,setMcqExplanation]=useState(''); const [mcqPoints,setMcqPoints]=useState(1); const [mcqTopic,setMcqTopic]=useState(''); const [mcqDifficulty,setMcqDifficulty]=useState<'Easy'|'Moderate'|'Difficult'>('Moderate'); const [questionFilter,setQuestionFilter]=useState(''); const [questionDifficultyFilter,setQuestionDifficultyFilter]=useState('All'); const [showAssessmentPreview,setShowAssessmentPreview]=useState(false); const [mcqError,setMcqError]=useState(''); const [editingMCQId,setEditingMCQId]=useState<string|null>(null); const [attemptAnswers,setAttemptAnswers]=useState<Record<string,number|number[]|string>>({}); const [attemptQuestionOrder,setAttemptQuestionOrder]=useState<string[]>([]); const [attemptStartedAt,setAttemptStartedAt]=useState<number|null>(null); const [attemptSecondsLeft,setAttemptSecondsLeft]=useState(0); const [attemptResult,setAttemptResult]=useState<LocalMCQAttempt|null>(null); const [showActivityEditor,setShowActivityEditor]=useState(false); const [activityOwner,setActivityOwner]=useState<'group'|'personal'>('group'); const [activityTitle,setActivityTitle]=useState(''); const [activityTitleError,setActivityTitleError]=useState(''); const [activityFormError,setActivityFormError]=useState(''); const [activityDescription,setActivityDescription]=useState(''); const [activityFormat,setActivityFormat]=useState('MCQ'); const [activityCourse,setActivityCourse]=useState('Anatomy'); const [activityDate,setActivityDate]=useState(()=>localDateKey(new Date())); const [activityTime,setActivityTime]=useState('18:00'); const [activityDuration,setActivityDuration]=useState(30); const [activityAccess,setActivityAccess]=useState<LocalActivity['access']>('group_only'); const [activityQuestionCount,setActivityQuestionCount]=useState(20); const [activityAttempts,setActivityAttempts]=useState<'1'|'2'|'unlimited'>('1'); const [activityShuffle,setActivityShuffle]=useState(true); const [activityFeedback,setActivityFeedback]=useState<LocalActivity['feedback']>('after_submission');
+ const isStorageInitializedRef = useRef(false);
+ const quarantinedKeysRef = useRef<Set<string>>(new Set());
+ const [quarantinedKeys, setQuarantinedKeys] = useState<Record<string, { key: string; raw: string; reason: string }>>({});
+
+ const validateRecord = (key: string, item: unknown): boolean => {
+  if (!item || typeof item !== 'object') return false;
+  const it = item as Record<string, unknown>;
+  if (key === 'vault-calendar-events') return typeof it.id === 'string' && typeof it.title === 'string' && typeof it.date === 'string' && typeof it.start === 'string' && typeof it.end === 'string';
+  if (key === 'vault-clinical-catalogue') return typeof it.id === 'string' && it.id.trim().length > 0 && typeof it.name === 'string' && it.name.trim().length > 0 && (it.detail === undefined || typeof it.detail === 'string') && (it.archived === undefined || typeof it.archived === 'boolean');
+  if (key === 'vault-groups') return typeof it.id === 'string' && it.id.trim().length > 0 && typeof it.name === 'string' && it.name.trim().length > 0 && (it.learningStage === 'Preclinicals' || it.learningStage === 'Clinicals' || it.learningStage === 'Transition') && (it.courses === undefined ? Array.isArray(it.courseIds) : Array.isArray(it.courses));
+  if (key === 'vault-group-activities') return typeof it.id === 'string' && typeof it.title === 'string' && typeof it.format === 'string' && typeof it.course === 'string' && (typeof it.groupId === 'string' || it.ownerType === 'personal');
+  if (key === 'vault-mcq-questions') return typeof it.id === 'string' && typeof it.activityId === 'string' && typeof it.prompt === 'string' && typeof it.points === 'number' && (it.options === undefined || Array.isArray(it.options));
+  if (key === 'vault-mcq-attempts') return typeof it.id === 'string' && typeof it.activityId === 'string' && typeof it.score === 'number' && typeof it.total === 'number' && (it.answers === undefined || (typeof it.answers === 'object' && it.answers !== null && !Array.isArray(it.answers)));
+  if (key === 'vault-calendar-reminder-settings') {
+   return !Array.isArray(it)
+    && (it.enabled === undefined || typeof it.enabled === 'boolean')
+    && (it.defaultReminder === undefined || (typeof it.defaultReminder === 'number' && [0,5,10,15,30,60,120,360,720,1440,2880,10080].includes(it.defaultReminder as number)));
+  }
+  return false;
+ };
+
+  const normalizeRecord = <T,>(key: string, item: unknown): T => {
+    if (!item || typeof item !== 'object') return item as T;
+    const it = { ...(item as Record<string, unknown>) };
+
+    if (key === 'vault-clinical-catalogue') {
+      if (it.detail === undefined) it.detail = '';
+      if (it.archived === undefined) it.archived = false;
+    } else if (key === 'vault-groups') {
+      if (it.learningStage === 'Transition') it.learningStage = 'Preclinicals';
+      if (it.courses === undefined && Array.isArray(it.courseIds)) {
+        it.courses = it.courseIds;
+      }
+    } else if (key === 'vault-mcq-attempts') {
+      if (it.answers === undefined) it.answers = {};
+    } else if (key === 'vault-calendar-reminder-settings') {
+      if (it.enabled === undefined) it.enabled = true;
+      if (it.defaultReminder === undefined) it.defaultReminder = 10;
+    }
+
+    return it as T;
+  };
  
  useEffect(()=>{
   const savedTheme=window.localStorage.getItem('vault-theme');
@@ -71,21 +113,52 @@ export default function VaultPage(){
    // Legacy third-stage preference is retired; preserve the account and map to the foundational stage.
    setStage('Preclinicals'); setBrowseStage('Preclinicals'); window.localStorage.setItem('vault-primary-stage','Preclinicals');
   } else { setIsFirstVisit(true); setShowStagePicker(true); }
-  const savedEvents=window.localStorage.getItem('vault-calendar-events');
-  if(savedEvents){try{const parsed=JSON.parse(savedEvents) as VaultEvent[];if(Array.isArray(parsed))setCalendarEvents(parsed);}catch{window.localStorage.removeItem('vault-calendar-events');}}
-  const savedReminderSettings=window.localStorage.getItem('vault-calendar-reminder-settings');
-  if(savedReminderSettings){try{const prefs=JSON.parse(savedReminderSettings);if(typeof prefs.enabled==='boolean')setRemindersEnabled(prefs.enabled);if([0,5,10,15,30,60,120,360,720,1440,2880,10080].includes(prefs.defaultReminder))setDefaultReminder(prefs.defaultReminder);}catch{window.localStorage.removeItem('vault-calendar-reminder-settings');}}
   setNotificationPermission(typeof window!=='undefined'&&'Notification' in window?Notification.permission:'unsupported');
-  const savedCatalogue=window.localStorage.getItem('vault-clinical-catalogue');
-  if(savedCatalogue){try{const parsed=JSON.parse(savedCatalogue) as ClinicalCourse[];if(Array.isArray(parsed))setClinicalCourses(parsed);}catch{window.localStorage.removeItem('vault-clinical-catalogue');}}
-  const savedGroups=window.localStorage.getItem('vault-groups');
-  if(savedGroups){try{const parsed=JSON.parse(savedGroups) as LocalGroup[];if(Array.isArray(parsed))setVaultGroups(parsed);}catch{window.localStorage.removeItem('vault-groups');}}
-  const savedActivities=window.localStorage.getItem('vault-group-activities');
-  if(savedActivities){try{const parsed=JSON.parse(savedActivities) as LocalActivity[];if(Array.isArray(parsed))setGroupActivities(parsed);}catch{window.localStorage.removeItem('vault-group-activities');}}
-  const savedQuestions=window.localStorage.getItem('vault-mcq-questions');
-  if(savedQuestions){try{const parsed=JSON.parse(savedQuestions) as LocalMCQ[];if(Array.isArray(parsed))setMcqQuestions(parsed);}catch{window.localStorage.removeItem('vault-mcq-questions');}}
-  const savedAttempts=window.localStorage.getItem('vault-mcq-attempts');
-  if(savedAttempts){try{const parsed=JSON.parse(savedAttempts) as LocalMCQAttempt[];if(Array.isArray(parsed))setMcqAttempts(parsed);}catch{window.localStorage.removeItem('vault-mcq-attempts');}}
+  const quarantine: Record<string, { key: string; raw: string; reason: string }> = {};
+    const loadKey = <T,>(key: string, isRecordValid: (v: unknown) => boolean, assign: (data: T) => void) => {
+    let raw: string | null = null;
+
+try {
+  raw = window.localStorage.getItem(key);
+  if (raw === null) return;
+
+  const parsed: unknown = JSON.parse(raw);
+
+      if (key === 'vault-calendar-reminder-settings') {
+        if (!validateRecord(key, parsed)) {
+          throw new Error('Invalid reminder configuration structure.');
+        }
+        assign(normalizeRecord<T>(key, parsed));
+        return;
+      }
+
+      if (!Array.isArray(parsed)) {
+        throw new Error('Expected a JSON array of records.');
+      }
+
+      if (!parsed.every(item => isRecordValid(item))) {
+        throw new Error('One or more items in the collection have an invalid record structure.');
+      }
+
+      const normalized = parsed.map(item => normalizeRecord(key, item));
+      assign(normalized as T);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Invalid JSON syntax';
+      quarantinedKeysRef.current.add(key);
+      quarantine[key] = { key, raw: raw ?? '', reason };
+      console.error(`[Vault Storage Protection] Loading failed for "${key}":`, err);
+    }
+  };
+
+  loadKey('vault-calendar-events', (v) => validateRecord('vault-calendar-events', v), setCalendarEvents);
+  loadKey('vault-calendar-reminder-settings', () => true, (prefs: any) => { setRemindersEnabled(prefs.enabled); setDefaultReminder(prefs.defaultReminder); });
+  loadKey('vault-clinical-catalogue', (v) => validateRecord('vault-clinical-catalogue', v), setClinicalCourses);
+  loadKey('vault-groups', (v) => validateRecord('vault-groups', v), setVaultGroups);
+  loadKey('vault-group-activities', (v) => validateRecord('vault-group-activities', v), setGroupActivities);
+  loadKey('vault-mcq-questions', (v) => validateRecord('vault-mcq-questions', v), setMcqQuestions);
+  loadKey('vault-mcq-attempts', (v) => validateRecord('vault-mcq-attempts', v), setMcqAttempts);
+  if (Object.keys(quarantine).length > 0) setQuarantinedKeys(quarantine);
+  isStorageInitializedRef.current = true;
   setIsReady(true);
  },[]);
  useEffect(()=>{
@@ -116,7 +189,116 @@ export default function VaultPage(){
  const openConfirmedStageChange=()=>{setShowFinalStageConfirm(false);chooseStage(pendingStage);};
  const openStageSettings=()=>{setPendingStage(stage);setShowStagePicker(true);};
  const openBrowseStage=(next:LearningStage)=>{setShowBrowsePicker(false);setQuery('');setShowCatalogueManager(false);runStageTransition(`Opening ${next}…`,()=>setBrowseStage(next));};
- const persistClinicalCourses=(next:ClinicalCourse[])=>{setClinicalCourses(next);window.localStorage.setItem('vault-clinical-catalogue',JSON.stringify(next));};
+ const safeSetItem = (key: string, value: unknown): boolean => {
+  if (!isStorageInitializedRef.current) {
+   console.warn(`[Vault Storage Protection] Write blocked for "${key}": storage initialization and validation are still in progress.`);
+   return false;
+  }
+  if (quarantinedKeysRef.current.has(key)) {
+   console.warn(`[Vault Storage Protection] Write blocked for "${key}": key is write-protected to preserve unrecovered data.`);
+   setNotice(`Storage write paused: "${key}" contains preserved data that was not overwritten.`);
+   return false;
+  }
+  try {
+   window.localStorage.setItem(key, JSON.stringify(value));
+   return true;
+  } catch (err) {
+   console.error(`[Vault] Failed to save "${key}" to localStorage:`, err);
+   return false;
+  }
+ };
+ const copyQuarantinedData = (key: string) => {
+  const item = quarantinedKeys[key];
+  if (item && typeof navigator !== 'undefined' && navigator.clipboard) {
+   navigator.clipboard.writeText(item.raw);
+   setNotice(`Copied raw data for ${key} to clipboard.`);
+  }
+ };
+   const restoreRepairedData = (key: string) => {
+    const input = window.prompt(`Paste repaired JSON for "${key}":`);
+    if (!input) return;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(input);
+    } catch (err) {
+      window.alert(`Invalid JSON syntax: ${err instanceof Error ? err.message : 'Parse error'}`);
+      return;
+    }
+
+    let normalized: unknown;
+
+    if (key === 'vault-calendar-reminder-settings') {
+      if (!validateRecord(key, parsed)) {
+        window.alert('Validation failed: Invalid reminder settings structure.');
+        return;
+      }
+      normalized = normalizeRecord(key, parsed);
+    } else {
+      if (!Array.isArray(parsed)) {
+        window.alert(`Validation failed: "${key}" must be a JSON array.`);
+        return;
+      }
+
+      if (!parsed.every(item => validateRecord(key, item))) {
+        window.alert(`Validation failed: One or more records in "${key}" have an invalid structure.`);
+        return;
+      }
+
+      normalized = parsed.map(item => normalizeRecord(key, item));
+    }
+
+    try {
+      window.localStorage.setItem(key, JSON.stringify(normalized));
+    } catch (err) {
+      window.alert(`Storage error: Failed to save to localStorage (${err instanceof Error ? err.message : 'Storage quota or restriction'}). Quarantine remains active.`);
+      return;
+    }
+
+    quarantinedKeysRef.current.delete(key);
+    setQuarantinedKeys(prev => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+    if (key === 'vault-calendar-events') setCalendarEvents(normalized as VaultEvent[]);
+    else if (key === 'vault-clinical-catalogue') setClinicalCourses(normalized as ClinicalCourse[]);
+    else if (key === 'vault-groups') setVaultGroups(normalized as LocalGroup[]);
+    else if (key === 'vault-group-activities') setGroupActivities(normalized as LocalActivity[]);
+    else if (key === 'vault-mcq-questions') setMcqQuestions(normalized as LocalMCQ[]);
+    else if (key === 'vault-mcq-attempts') setMcqAttempts(normalized as LocalMCQAttempt[]);
+    else if (key === 'vault-calendar-reminder-settings') {
+      const prefs = normalized as { enabled: boolean; defaultReminder: number };
+      setRemindersEnabled(prefs.enabled);
+      setDefaultReminder(prefs.defaultReminder);
+    }
+
+    setNotice(`"${key}" restored successfully and automatic saving is unblocked.`);
+  };
+ const resetQuarantinedKey = (key: string) => {
+  if (!window.confirm(`Are you sure you want to replace "${key}" with empty data? This will unblock automatic saving.`)) return;
+  const clean = key==='vault-clinical-catalogue'?initialClinicalCourses:key==='vault-calendar-reminder-settings'?{enabled:true,defaultReminder:10}:[];
+  try {
+   window.localStorage.setItem(key, JSON.stringify(clean));
+  } catch (err) {
+   window.alert(`Storage error: Could not reset "${key}" (${err instanceof Error ? err.message : 'Storage blocked'}). Quarantine remains active.`);
+   return;
+  }
+  quarantinedKeysRef.current.delete(key);
+  setQuarantinedKeys(prev => { const next = {...prev}; delete next[key]; return next; });
+  if (key==='vault-calendar-events') setCalendarEvents([]);
+  else if (key==='vault-clinical-catalogue') setClinicalCourses(initialClinicalCourses);
+  else if (key==='vault-groups') setVaultGroups([]);
+  else if (key==='vault-group-activities') setGroupActivities([]);
+  else if (key==='vault-mcq-questions') setMcqQuestions([]);
+  else if (key==='vault-mcq-attempts') setMcqAttempts([]);
+  else if (key==='vault-calendar-reminder-settings') { setRemindersEnabled(true); setDefaultReminder(10); }
+  setNotice(`"${key}" has been reset and automatic saving is unblocked.`);
+ };
+ const persistClinicalCourses=(next:ClinicalCourse[])=>{
+  if(safeSetItem('vault-clinical-catalogue',next)) setClinicalCourses(next);
+};
  const saveClinicalCourse=()=>{
   const cleanName=courseName.trim(); const cleanDetail=courseDetail.trim();
   if(!cleanName){setNotice('Enter a course name before saving.');return;}
@@ -130,10 +312,18 @@ export default function VaultPage(){
  const editClinicalCourse=(course:ClinicalCourse)=>{setEditingCourseId(course.id);setCourseName(course.name);setCourseDetail(course.detail);setShowCatalogueManager(true);setShowArchivedCourses(false);};
  const archiveClinicalCourse=(id:string)=>{persistClinicalCourses(clinicalCourses.map(c=>c.id===id?{...c,archived:true}:c));setNotice('Course archived. Its catalogue record is retained in this browser prototype.');};
  const restoreClinicalCourse=(id:string)=>{persistClinicalCourses(clinicalCourses.map(c=>c.id===id?{...c,archived:false}:c));setNotice('Course restored to the active catalogue.');};
- const persistGroups=(next:LocalGroup[])=>{setVaultGroups(next);window.localStorage.setItem('vault-groups',JSON.stringify(next));};
- const persistActivities=(next:LocalActivity[])=>{setGroupActivities(next);window.localStorage.setItem('vault-group-activities',JSON.stringify(next));};
- const persistMCQQuestions=(next:LocalMCQ[])=>{setMcqQuestions(next);window.localStorage.setItem('vault-mcq-questions',JSON.stringify(next));};
- const persistMCQAttempts=(next:LocalMCQAttempt[])=>{setMcqAttempts(next);window.localStorage.setItem('vault-mcq-attempts',JSON.stringify(next));};
+ const persistGroups=(next:LocalGroup[])=>{
+  if(safeSetItem('vault-groups',next)) setVaultGroups(next);
+};
+ const persistActivities=(next:LocalActivity[])=>{
+  if(safeSetItem('vault-group-activities',next)) setGroupActivities(next);
+};
+ const persistMCQQuestions=(next:LocalMCQ[])=>{
+  if(safeSetItem('vault-mcq-questions',next)) setMcqQuestions(next);
+};
+ const persistMCQAttempts=(next:LocalMCQAttempt[])=>{
+  if(safeSetItem('vault-mcq-attempts',next)) setMcqAttempts(next);
+};
  const selectedAssessmentActivity=groupActivities.find(a=>a.id===assessmentActivityId);
  const questionsForAssessment=mcqQuestions.filter(q=>q.activityId===assessmentActivityId);
  const visibleAssessmentQuestions=questionsForAssessment.filter(q=>(!questionFilter.trim()||`${q.prompt} ${q.topic||''}`.toLowerCase().includes(questionFilter.trim().toLowerCase()))&&(questionDifficultyFilter==='All'||(q.difficulty||'Moderate')===questionDifficultyFilter));
@@ -157,8 +347,15 @@ export default function VaultPage(){
  const greet = new Date().getHours()<12?'Good morning':new Date().getHours()<17?'Good afternoon':'Good evening';
  const go=(s:Section)=>{setSection(s);setNotice('')};
  const applyThemePreference=(preference:'system'|'light'|'dark')=>{const next=preference==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):preference;setThemePreference(preference);setTheme(next);window.localStorage.setItem('vault-theme',preference==='system'?'system':preference);document.documentElement.dataset.theme=next;document.documentElement.style.colorScheme=next;}; const toggleTheme=()=>applyThemePreference(theme==='dark'?'light':'dark');
- const saveCalendarEvents=(next:VaultEvent[])=>{setCalendarEvents(next);window.localStorage.setItem('vault-calendar-events',JSON.stringify(next));};
- const saveReminderPreferences=(enabled:boolean,minutes:number)=>{setRemindersEnabled(enabled);setDefaultReminder(minutes);window.localStorage.setItem('vault-calendar-reminder-settings',JSON.stringify({enabled,defaultReminder:minutes}));};
+ const saveCalendarEvents=(next:VaultEvent[])=>{
+  if(safeSetItem('vault-calendar-events',next)) setCalendarEvents(next);
+};
+ const saveReminderPreferences=(enabled:boolean,minutes:number)=>{
+  if(safeSetItem('vault-calendar-reminder-settings',{enabled,defaultReminder:minutes})){
+    setRemindersEnabled(enabled);
+    setDefaultReminder(minutes);
+  }
+};
  const requestNotificationPermission=async()=>{if(!('Notification' in window)){setNotificationPermission('unsupported');return;}const permission=await Notification.requestPermission();setNotificationPermission(permission);};
  const openNewEvent=(date=selectedDate)=>{setEditingEventId(null);setEventTitle('');setEventDate(date);setEventStart('09:00');setEventEnd('10:00');setEventCategory('Study');setEventLocation('');setEventNotes('');setEventRecurrence('none');setEventReminderMinutes(defaultReminder?[defaultReminder]:[]);setShowEventEditor(true);};
  const openEditEvent=(event:VaultEvent)=>{setEditingEventId(event.id);setEventTitle(event.title);setEventDate(event.date);setEventStart(event.start);setEventEnd(event.end);setEventCategory(event.category);setEventLocation(event.location);setEventNotes(event.notes);setEventRecurrence(event.recurrence);setEventReminderMinutes((()=>{const raw=event.reminderMinutes??[defaultReminder];return (Array.isArray(raw)?raw:[raw]).filter((n)=>n>0);})());setShowEventEditor(true);};
@@ -185,6 +382,26 @@ export default function VaultPage(){
   <aside className="sidebar"><div className="brand"><div className="brand-mark"><Layers3 size={21}/></div><span>vault<span className="brand-period">.</span></span></div><div className="side-label">WORKSPACE</div><nav className="side-nav">{nav.map(({name,icon:Icon})=><button key={name} onClick={()=>go(name)} className={section===name?'nav-item active':'nav-item'}><Icon size={18}/><span>{name}</span>{name==='Groups'&&<i className="nav-count">2</i>}</button>)}</nav><div className="side-bottom"><div className="side-card"><div className="side-card-icon"><Sparkles size={16}/></div><strong>Your space, your pace.</strong><p>Build steady learning habits, one session at a time.</p></div><button className="profile-mini" onClick={()=>go('Profile')}><div className="avatar">M</div><span><b>Martins</b><small>Medical student</small></span><MoreHorizontal size={18}/></button></div></aside>
   <section className="main-area"><header className="topbar"><button className="mobile-brand" onClick={()=>go('Home')}><span className="brand-mark"><Layers3 size={18}/></span><b>vault<span className="brand-period">.</span></b></button><div className="crumb"><span>Workspace</span><span className="crumb-slash">/</span><b>{section}</b></div><div className="top-actions"><label className="searchbox"><Search size={16}/><input value={query} onChange={e=>{setQuery(e.target.value);if(e.target.value)setSection('Learn')}} placeholder="Search your Vault"/><kbd>⌘ K</kbd></label><button className="icon-button theme-toggle" aria-label={theme==='dark'?'Switch to light mode':'Switch to dark mode'} title={theme==='dark'?'Switch to light mode':'Switch to dark mode'} aria-pressed={theme==='dark'} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="icon-button" aria-label="Settings" onClick={()=>go('Profile')}><Settings2 size={18}/></button><div className="avatar top-avatar">M</div></div></header>
   <div className="content">
+   {Object.keys(quarantinedKeys).length > 0 && (
+    <aside className="assessment-validation-alert" role="alert" style={{margin:'0 0 20px',padding:'14px 16px',borderRadius:'10px'}}>
+     <div style={{display:'flex',alignItems:'center',gap:'8px',marginBottom:'8px'}}>
+      <ShieldCheck size={18}/><strong>Storage Protection Active</strong>
+      <span>Vault preserved unreadable data. Automatic saving is paused to prevent data loss.</span>
+     </div>
+     <div style={{display:'grid',gap:'8px'}}>
+      {Object.entries(quarantinedKeys).map(([key, item]) => (
+       <div key={key} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 12px',background:'rgba(255,255,255,0.7)',borderRadius:'6px',fontSize:'12px',flexWrap:'wrap',gap:'8px'}}>
+        <div><code>{key}</code> · <small style={{color:'var(--muted)'}}>{item.reason}</small></div>
+        <div style={{display:'flex',gap:'6px'}}>
+         <button className="mini-action" onClick={()=>copyQuarantinedData(key)}>Copy raw</button>
+         <button className="mini-action" onClick={()=>restoreRepairedData(key)}>Restore</button>
+         <button className="mini-action danger" onClick={()=>resetQuarantinedKey(key)}>Reset</button>
+        </div>
+       </div>
+      ))}
+     </div>
+    </aside>
+   )}
    {section==='Home'&&<>
     <div className="welcome-row"><div><div className="eyebrow">FRIDAY, 30 OCTOBER 2026</div><h1>{greet}, Martins <span className="wave">✳</span></h1><p className="subheading">A little progress, consistently made, goes a long way.</p></div><div className="welcome-actions"><button className="outline-button" onClick={()=>go('Schedule')}><CalendarDays size={16}/> View schedule</button></div></div>
     <div className="hero-card"><div className="hero-copy"><div className="hero-kicker"><span className="live-dot"/> YOUR LEARNING SPACE</div><h2>Make room for<br/><em>what matters.</em></h2><p>Your resources, study groups and academic progress — together in one place.</p><button className="hero-button" onClick={()=>go('Learn')}>Explore learning <ArrowRight size={16}/></button></div><div className="hero-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="art-book"><BookOpen size={56} strokeWidth={1.25}/></div><div className="art-chip chip-one"><CheckCircle2 size={15}/> Keep going</div><div className="art-chip chip-two"><AudioLines size={16}/> Learn your way</div><div className="art-spark">✳</div></div></div>
