@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDownRight, ArrowRight, AudioLines, BookOpen, Bookmark, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, Clock3, Compass, FileText, GraduationCap, HeartPulse, Home, Layers3, Library, Menu, Mic, MoreHorizontal, Moon, Plus, Search, Settings2, ShieldCheck, Sparkles, Sun, Users, X } from 'lucide-react';
 import type { Section } from '@/lib/types';
+import { createClient } from '@/lib/supabase/client';
 
 const nav: {name:Section; icon:typeof Home}[] = [{name:'Home',icon:Home},{name:'Learn',icon:BookOpen},{name:'Groups',icon:Users},{name:'Schedule',icon:CalendarDays},{name:'Profile',icon:GraduationCap}];
 const courses = [
@@ -37,7 +38,280 @@ const learningStages: {name:LearningStage; description:string; detail:string}[] 
  {name:'Preclinicals',description:'Build your foundations.',detail:'Basic medical sciences and foundational learning.'},
  {name:'Clinicals',description:'Learn through clinical practice.',detail:'Clinical rotations, specialties, cases and practical learning.'},
 ];
+
+function AccountAccessPanel({
+ stage,
+ onProfileNameChange,
+ onAccessStateChange
+}:{
+ stage:LearningStage;
+ onProfileNameChange:(name:string)=>void;
+ onAccessStateChange:(state:{
+  loading:boolean;
+  signedIn:boolean;
+  onboardingCompleted:boolean;
+  learningStage:LearningStage|null;
+ })=>void;
+}) {
+ const supabase = useMemo(() => createClient(), []);
+ const [user,setUser] = useState<import('@supabase/supabase-js').User|null>(null);
+ const [mode,setMode] = useState<'choice'|'signup'|'login'>('choice');
+ const [email,setEmail] = useState('');
+ const [password,setPassword] = useState('');
+ const [displayName,setDisplayName] = useState('');
+ const [loading,setLoading] = useState(true);
+const [authReady,setAuthReady] = useState(false);
+ const [submitting,setSubmitting] = useState(false);
+ const [message,setMessage] = useState('');
+ const [error,setError] = useState('');
+
+  useEffect(()=>{
+  let active = true;
+
+  const {data:{subscription}} = supabase.auth.onAuthStateChange((_event,session)=>{
+   if(active){
+    setUser(session?.user ?? null);
+    setAuthReady(true);
+   }
+  });
+
+  supabase.auth.getSession().then(({data,error})=>{
+   if(!active)return;
+   if(error)setError(error.message);
+   setUser(data.session?.user ?? null);
+   setAuthReady(true);
+  });
+
+  return ()=>{
+   active = false;
+   subscription.unsubscribe();
+  };
+ },[supabase]);
+  useEffect(()=>{
+  let active = true;
+
+if(!authReady)return;
+
+  if(!user){
+   setLoading(false);
+   onAccessStateChange({
+    loading:false,
+    signedIn:false,
+    onboardingCompleted:false,
+    learningStage:null
+   });
+   return;
+  }
+
+  setLoading(true);
+
+  const loadProfile = async()=>{
+   const {data,error} = await supabase
+    .from('profiles')
+    .select('display_name,learning_stage,onboarding_completed')
+    .eq('id',user.id)
+    .maybeSingle();
+
+   if(!active)return;
+
+   if(error){
+    setError(error.message);
+    setLoading(false);
+    onAccessStateChange({
+     loading:false,
+     signedIn:true,
+     onboardingCompleted:false,
+     learningStage:null
+    });
+    return;
+   }
+
+   if(data){
+    const name = data.display_name || '';
+    const validStage = data.learning_stage === 'Clinicals' || data.learning_stage === 'Preclinicals'
+     ? data.learning_stage : null;
+
+    setDisplayName(name);
+    onProfileNameChange(name);
+    setLoading(false);
+
+    onAccessStateChange({
+     loading:false,
+     signedIn:true,
+     onboardingCompleted:data.onboarding_completed === true,
+     learningStage:validStage
+    });
+    return;
+   }
+
+   const metadataName = typeof user.user_metadata?.display_name === 'string'
+    ? user.user_metadata.display_name
+    : '';
+
+   const {error:insertError} = await supabase.from('profiles').insert({
+    id:user.id,
+    display_name:metadataName,
+    onboarding_completed:false
+   });
+
+   if(!active)return;
+
+   if(insertError){
+    setError(insertError.message);
+    setLoading(false);
+    onAccessStateChange({
+     loading:false,
+     signedIn:true,
+     onboardingCompleted:false,
+     learningStage:null
+    });
+   }else{
+    setDisplayName(metadataName);
+    onProfileNameChange(metadataName);
+    setLoading(false);
+    onAccessStateChange({
+     loading:false,
+     signedIn:true,
+     onboardingCompleted:false,
+     learningStage:null
+    });
+   }
+  };
+
+  loadProfile();
+  return ()=>{active=false;};
+ },[authReady,user,supabase,onProfileNameChange,onAccessStateChange]);
+
+ const handleSubmit = async(e:React.FormEvent<HTMLFormElement>)=>{
+  e.preventDefault();
+  setError('');
+  setMessage('');
+  setSubmitting(true);
+
+  try{
+   if(mode==='signup'){
+    const {data,error} = await supabase.auth.signUp({
+     email:email.trim(),
+     password,
+     options:{data:{display_name:displayName.trim()}}
+    });
+    if(error)throw error;
+    if(data.session){
+     setMessage('Your Vault account has been created and you are signed in.');
+    }else{
+     setMessage('Account created. Check your email for a confirmation link before signing in.');
+    }
+   }else{
+    const {error} = await supabase.auth.signInWithPassword({
+     email:email.trim(),
+     password
+    });
+    if(error)throw error;
+    setMessage('You are signed in to Vault.');
+   }
+  }catch(err){
+   setError(err instanceof Error?err.message:'Something went wrong. Please try again.');
+  }finally{
+   setSubmitting(false);
+  }
+ };
+
+ const handleSignOut = async()=>{
+  setError('');
+  setMessage('');
+  const {error} = await supabase.auth.signOut();
+  if(error)setError(error.message);
+  else{
+   setDisplayName('');
+onProfileNameChange('');
+   setMessage('You have signed out. Your local Vault data remains on this device.');
+  }
+ };
+
+ return (
+  <section className="panel" style={{marginBottom:24,padding:20}}>
+   <div className="eyebrow">VAULT ACCOUNT</div>
+   {loading?<p className="fine-print">Checking account status…</p>:user?(
+    <>
+     <h3>Account connected</h3>
+     <p className="subheading">{user.email}</p>
+     <p className="fine-print">
+      {displayName ? `Profile name: ${displayName}` : 'Your account is active.'}
+     </p>
+     <button type="button" className="outline-button" onClick={handleSignOut}>
+      Sign out
+     </button>
+    </>
+   ):(
+    <>
+     <h3>
+ {mode==='signup'?'Create your Vault account':mode==='login'?'Welcome back':'Welcome to Vault'}
+</h3>
+<p className="fine-print">
+ {mode==='signup'
+  ?'Create your account to establish your Vault identity.'
+  :mode==='login'
+  ?'Sign in to access your personal Vault workspace.'
+  :'Choose how you would like to continue.'}
+</p>
+
+<div style={{display:'flex',gap:8,margin:'14px 0'}}>
+ <button type="button" className={mode==='signup'?'primary-button':'outline-button'} onClick={()=>{setMode('signup');setError('');setMessage('');}}>
+  Create account
+ </button>
+ <button type="button" className={mode==='login'?'primary-button':'outline-button'} onClick={()=>{setMode('login');setError('');setMessage('');}}>
+  Sign in
+ </button>
+</div>
+
+{mode!=='choice'&&(
+ <form onSubmit={handleSubmit} style={{display:'flex',flexDirection:'column',gap:14}}>
+  <div className="auth-field-stack">
+   {mode==='signup'&&(
+    <label className="event-form-field full">
+     Display name
+     <input required maxLength={80} value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="What should Vault call you?"/>
+    </label>
+   )}
+   <label className="event-form-field full">
+    Email address
+    <input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/>
+   </label>
+   <label className="event-form-field full">
+    Password
+    <input required type="password" minLength={6} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/>
+   </label>
+  </div>
+  <button type="submit" className="primary-button" disabled={submitting} style={{alignSelf:'flex-start',width:'auto'}}>
+   {submitting?'Please wait…':mode==='signup'?'Create account':'Sign in'}
+  </button>
+ </form>
+)}
+    </>
+   )}
+   {message&&<p className="fine-print" role="status" style={{marginTop:12}}>{message}</p>}
+   {error&&<p role="alert" style={{color:'var(--danger, #b42318)',marginTop:12}}>{error}</p>}
+   <p className="fine-print" style={{marginTop:14}}>
+    Your existing learning data is still stored locally. Cloud backup and syncing have not been enabled.
+   </p>
+  </section>
+ );
+}
+
 export default function VaultPage(){
+ const [accessState,setAccessState]=useState<{
+  loading:boolean;
+  signedIn:boolean;
+  onboardingCompleted:boolean;
+  learningStage:LearningStage|null;
+ }>({
+  loading:true,
+  signedIn:false,
+  onboardingCompleted:false,
+  learningStage:null
+ });
+ const supabase = useMemo(() => createClient(), []);
+const [accountProfileName,setAccountProfileName]=useState('');
  const [section,setSection]=useState<Section>('Home'); const [query,setQuery]=useState(''); const [theme,setTheme]=useState<'light'|'dark'>('light'); const [themePreference,setThemePreference]=useState<'system'|'light'|'dark'>('system'); const [stage,setStage]=useState<LearningStage>('Preclinicals'); const [browseStage,setBrowseStage]=useState<LearningStage>('Preclinicals'); const [showStagePicker,setShowStagePicker]=useState(false); const [pendingStage,setPendingStage]=useState<LearningStage>('Preclinicals'); const [showFinalStageConfirm,setShowFinalStageConfirm]=useState(false); const [transitionLabel,setTransitionLabel]=useState(''); const [showBrowsePicker,setShowBrowsePicker]=useState(false); const [browseCandidate,setBrowseCandidate]=useState<LearningStage>('Clinicals'); const [isReady,setIsReady]=useState(false); const [isFirstVisit,setIsFirstVisit]=useState(false); const [notice,setNotice]=useState('');
  const [calendarMonth,setCalendarMonth]=useState(()=>new Date(new Date().getFullYear(),new Date().getMonth(),1));
  const [selectedDate,setSelectedDate]=useState(()=>localDateKey(new Date()));
@@ -98,6 +372,17 @@ export default function VaultPage(){
   };
  
  useEffect(()=>{
+  if(accessState.signedIn && !accessState.loading){
+   if(accessState.onboardingCompleted && accessState.learningStage){
+    setStage(accessState.learningStage);
+    setBrowseStage(accessState.learningStage);
+    setIsFirstVisit(false);
+   }else{
+    setIsFirstVisit(true);
+   }
+  }
+ },[accessState]);
+ useEffect(()=>{
   const savedTheme=window.localStorage.getItem('vault-theme');
   const preference: 'system'|'light'|'dark' = savedTheme==='dark'||savedTheme==='light' ? savedTheme : 'system';
   const systemDark=window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -106,13 +391,7 @@ export default function VaultPage(){
   setTheme(initialTheme);
   document.documentElement.dataset.theme=initialTheme;
   document.documentElement.style.colorScheme=initialTheme;
-  const saved=window.localStorage.getItem('vault-primary-stage');
-  if(saved==='Preclinicals'||saved==='Clinicals'){
-   setStage(saved); setBrowseStage(saved);
-  } else if(saved==='Transition'){
-   // Legacy third-stage preference is retired; preserve the account and map to the foundational stage.
-   setStage('Preclinicals'); setBrowseStage('Preclinicals'); window.localStorage.setItem('vault-primary-stage','Preclinicals');
-  } else { setIsFirstVisit(true); setShowStagePicker(true); }
+  
   setNotificationPermission(typeof window!=='undefined'&&'Notification' in window?Notification.permission:'unsupported');
   const quarantine: Record<string, { key: string; raw: string; reason: string }> = {};
     const loadKey = <T,>(key: string, isRecordValid: (v: unknown) => boolean, assign: (data: T) => void) => {
@@ -178,13 +457,50 @@ try {
   setTransitionLabel(label);
   window.setTimeout(()=>{complete();setTransitionLabel('');},1200);
  };
- const chooseStage=(next:LearningStage)=>{
+ const chooseStage=async(next:LearningStage)=>{
   const firstVisit=isFirstVisit;
-  setShowStagePicker(false); setShowFinalStageConfirm(false); setShowBrowsePicker(false);
+
+  const {data:{user},error:userError}=await supabase.auth.getUser();
+
+  if(userError || !user){
+   setNotice('Your session could not be verified. Please sign in again.');
+   return;
+  }
+
+  const {error}=await supabase
+   .from('profiles')
+   .update({
+    learning_stage:next,
+    onboarding_completed:true
+   })
+   .eq('id',user.id);
+
+  if(error){
+   setNotice(error.message);
+   return;
+  }
+
+  setAccessState(current=>({
+   ...current,
+   signedIn:true,
+   onboardingCompleted:true,
+   learningStage:next
+  }));
+
+  setShowStagePicker(false);
+  setShowFinalStageConfirm(false);
+  setShowBrowsePicker(false);
+
   runStageTransition(`Preparing your ${next} learning space…`,()=>{
-   setStage(next); setBrowseStage(next); setPendingStage(next); window.localStorage.setItem('vault-primary-stage',next); setSection('Home'); setNotice(firstVisit?'Your learning space is ready.':'Your primary learning stage has been updated.'); setIsFirstVisit(false);
+   setStage(next);
+   setBrowseStage(next);
+   setPendingStage(next);
+   window.localStorage.setItem('vault-primary-stage',next);
+   setSection('Home');
+   setNotice(firstVisit?'Your learning space is ready.':'Your primary learning stage has been updated.');
+   setIsFirstVisit(false);
   });
- };
+};
  const requestStageChange=()=>{setShowStagePicker(false);setShowFinalStageConfirm(true);};
  const openConfirmedStageChange=()=>{setShowFinalStageConfirm(false);chooseStage(pendingStage);};
  const openStageSettings=()=>{setPendingStage(stage);setShowStagePicker(true);};
@@ -344,7 +660,23 @@ try {
  const activeGroup=vaultGroups.find(g=>g.id===activeGroupId);
  const filtered=useMemo(()=>courses.filter(c=>c.name.toLowerCase().includes(query.toLowerCase())),[query]);
  useEffect(()=>{if(themePreference!=='system')return;const media=window.matchMedia('(prefers-color-scheme: dark)');const update=()=>{const next=media.matches?'dark':'light';setTheme(next);document.documentElement.dataset.theme=next;document.documentElement.style.colorScheme=next;};update();media.addEventListener?.('change',update);return()=>media.removeEventListener?.('change',update);},[themePreference]);
- const greet = new Date().getHours()<12?'Good morning':new Date().getHours()<17?'Good afternoon':'Good evening';
+ const [todayLabel,setTodayLabel]=useState('');
+
+useEffect(()=>{
+ const updateDate=()=>{
+  setTodayLabel(new Date().toLocaleDateString('en-GB',{
+   weekday:'long',
+   day:'numeric',
+   month:'long',
+   year:'numeric'
+  }).toUpperCase());
+ };
+ updateDate();
+ const interval=window.setInterval(updateDate,60000);
+ return ()=>window.clearInterval(interval);
+},[]);
+
+const greet = new Date().getHours()<12?'Good morning':new Date().getHours()<17?'Good afternoon':'Good evening';
  const go=(s:Section)=>{setSection(s);setNotice('')};
  const applyThemePreference=(preference:'system'|'light'|'dark')=>{const next=preference==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):preference;setThemePreference(preference);setTheme(next);window.localStorage.setItem('vault-theme',preference==='system'?'system':preference);document.documentElement.dataset.theme=next;document.documentElement.style.colorScheme=next;}; const toggleTheme=()=>applyThemePreference(theme==='dark'?'light':'dark');
  const saveCalendarEvents=(next:VaultEvent[])=>{
@@ -371,16 +703,38 @@ try {
  const selectedDateLabel=new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 
  if(transitionLabel) return <main className="stage-transition" role="status" aria-live="polite"><div className="transition-brand"><span className="brand-mark"><Layers3 size={21}/></span><b>vault<span className="brand-period">.</span></b></div><div className="transition-content"><span className="transition-spinner"/><h1>{transitionLabel}</h1><p>Getting your learning space ready.</p></div><div className="onboarding-footer">Powered by M.E.E</div></main>;
- if(!isReady) return <main className="stage-onboarding"><div className="onboarding-brand"><span className="brand-mark"><Layers3 size={21}/></span><b>vault<span className="brand-period">.</span></b></div><p className="onboarding-loading">Preparing your learning space…</p></main>;
- if(showStagePicker) return <main className="stage-onboarding"><div className="onboarding-brand"><span className="brand-mark"><Layers3 size={21}/></span><b>vault<span className="brand-period">.</span></b></div><section className="onboarding-panel"><div className="eyebrow">YOUR MEDICAL-SCHOOL JOURNEY</div><h1>{isFirstVisit ? 'Welcome to Vault' : 'Change your primary stage'}</h1><p className="onboarding-lead">{isFirstVisit?'Choose the stage that best describes where you are now. Vault will organise your home page and learning shortcuts around it.':'Changing your primary stage changes your default learning space. Your saved resources and learning history remain intact.'}</p><div className="stage-choice-list">{learningStages.map((item,index)=><button key={item.name} className={'stage-choice '+((isFirstVisit?stage:pendingStage)===item.name?'stage-choice-active':'')} onClick={()=>isFirstVisit?chooseStage(item.name):setPendingStage(item.name)}><span className="stage-choice-number">0{index+1}</span><span className="stage-choice-copy"><b>{item.name}</b><small>{item.detail}</small></span>{!isFirstVisit&&pendingStage===item.name?<CheckCircle2 size={18}/>:<ArrowRight size={18}/>}</button>)}</div>{!isFirstVisit&&<div className="stage-confirm-actions"><button className="outline-button" onClick={()=>setShowStagePicker(false)}>Cancel</button><button className="primary-button" onClick={requestStageChange} disabled={pendingStage===stage}>Continue</button></div>}<p className="onboarding-footnote"><ShieldCheck size={14}/> Your primary stage is changed only here in Profile settings. Exploring another stage in Learn does not change your primary stage.</p></section><div className="onboarding-footer">Powered by M.E.E</div></main>;
+ if(!isReady || accessState.loading) return <main className="stage-onboarding"><div className="onboarding-brand"><span className="brand-mark"><Layers3 size={21}/></span><b>vault<span className="brand-period">.</span></b></div><p className="onboarding-loading">Checking your account…</p><AccountAccessPanel stage={stage} onProfileNameChange={setAccountProfileName} onAccessStateChange={setAccessState}/></main>;
+ if(!accessState.signedIn) return <main className="stage-onboarding"><div className="onboarding-brand"><span className="brand-mark"><Layers3 size={21}/></span><b>vault<span className="brand-period">.</span></b></div><section className="onboarding-panel"><div className="eyebrow">YOUR PERSONAL LEARNING SPACE</div><h1>Welcome to Vault</h1><p className="onboarding-lead">Sign in or create an account to continue. Your personal Vault workspace is only available to signed-in users.</p><AccountAccessPanel stage={stage} onProfileNameChange={setAccountProfileName} onAccessStateChange={setAccessState}/></section><div className="onboarding-footer">Powered by M.E.E</div></main>;
+ if(showStagePicker || !accessState.onboardingCompleted) return <main className="stage-onboarding"><div className="onboarding-brand"><span className="brand-mark"><Layers3 size={21}/></span><b>vault<span className="brand-period">.</span></b></div><section className="onboarding-panel"><div className="eyebrow">YOUR MEDICAL-SCHOOL JOURNEY</div><h1>{isFirstVisit ? 'Welcome to Vault' : 'Change your primary stage'}</h1><p className="onboarding-lead">{isFirstVisit?'Choose the stage that best describes where you are now. Vault will organise your home page and learning shortcuts around it.':'Changing your primary stage changes your default learning space. Your saved resources and learning history remain intact.'}</p><div className="stage-choice-list">{learningStages.map((item,index)=><button key={item.name} className={'stage-choice '+((isFirstVisit?stage:pendingStage)===item.name?'stage-choice-active':'')} onClick={()=>isFirstVisit?chooseStage(item.name):setPendingStage(item.name)}><span className="stage-choice-number">0{index+1}</span><span className="stage-choice-copy"><b>{item.name}</b><small>{item.detail}</small></span>{!isFirstVisit&&pendingStage===item.name?<CheckCircle2 size={18}/>:<ArrowRight size={18}/>}</button>)}</div>{!isFirstVisit&&<div className="stage-confirm-actions"><button className="outline-button" onClick={()=>setShowStagePicker(false)}>Cancel</button><button className="primary-button" onClick={requestStageChange} disabled={pendingStage===stage}>Continue</button></div>}<p className="onboarding-footnote"><ShieldCheck size={14}/> Your primary stage is changed only here in Profile settings. Exploring another stage in Learn does not change your primary stage.</p></section><div className="onboarding-footer">Powered by M.E.E</div></main>;
  return <main className="app-shell">
   <style jsx global>{`
-   .calendar-page-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:20px}.calendar-workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,.85fr);gap:20px;align-items:start}.calendar-main-panel,.selected-day-panel,.calendar-connection-panel{padding:22px}.calendar-toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:22px}.calendar-toolbar h2{font-size:24px;margin:5px 0 0}.calendar-toolbar-actions{display:flex;align-items:center;gap:7px}.calendar-icon-button,.calendar-today-button{height:36px;min-width:36px;border:1px solid var(--line,#e8e5e1);border-radius:10px;background:white;color:var(--ink,#292724);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:20px}.calendar-today-button{font-size:12px;padding:0 12px}.calendar-view-select-wrap{position:relative;display:inline-flex;align-items:center;margin-left:5px;height:38px;min-width:112px;border:1px solid var(--line,#e8e5e1);border-radius:11px;background:#fff;color:var(--ink,#292724)}.calendar-view-select{appearance:none;-webkit-appearance:none;width:100%;height:100%;border:0;outline:none;background:transparent;color:inherit;font:inherit;font-size:13px;padding:0 32px 0 13px;cursor:pointer}.calendar-view-select-wrap>svg{position:absolute;right:11px;pointer-events:none;color:#777}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.calendar-weekdays,.calendar-month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.calendar-weekdays span{text-align:center;font-size:11px;color:#89847e;padding:0 0 12px;font-weight:600}.calendar-day{min-height:91px;border:0;border-top:1px solid #efede9;border-right:1px solid #efede9;background:white;text-align:left;padding:9px 7px;position:relative;cursor:pointer;color:#35322e;display:flex;flex-direction:column;align-items:flex-start;gap:6px}.calendar-day:nth-child(7n){border-right:0}.calendar-day:hover{background:#faf9f7}.calendar-day.outside-month{background:#fbfaf9;color:#b9b4ad}.calendar-day.is-selected{background:#f1effb;box-shadow:inset 0 0 0 1px #bcb4e9}.calendar-day.is-today .calendar-day-number{background:#302a55;color:white;border-radius:50%;width:25px;height:25px;display:grid;place-items:center}.calendar-day-number{font-size:12px;font-weight:600}.calendar-day-dots{display:flex;gap:4px;min-height:7px}.event-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#9a8ed0;flex:none}.dot-lecture,.accent-lecture{background:#83a9ce}.dot-practical,.accent-practical{background:#72a994}.dot-exam,.accent-exam{background:#d77f79}.dot-clinical,.accent-clinical{background:#c69a65}.dot-personal,.accent-personal{background:#a5a0a0}.dot-group,.accent-group{background:#8d9bc9}.calendar-day-count{font-size:10px;color:#827b73;white-space:nowrap}.calendar-side-column{display:flex;flex-direction:column;gap:16px}.selected-day-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.selected-day-heading h3{font-size:16px;line-height:1.35;margin:7px 0 0}.selected-day-events{margin-top:18px}.calendar-empty-day{display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:12px 2px 4px}.calendar-empty-day b{font-size:13px}.calendar-empty-day span{font-size:12px;color:#89847e;line-height:1.5}.calendar-empty-day .text-link{margin-top:4px}.calendar-event-card{display:flex;gap:11px;border-top:1px solid #efede9;padding:14px 0;position:relative}.event-accent{width:3px;border-radius:4px;background:#9a8ed0;flex:none}.calendar-event-copy{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}.event-category{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:#8a837c}.calendar-event-copy b{font-size:13px;overflow-wrap:anywhere}.calendar-event-copy small{font-size:11px;color:#817b74;display:flex;align-items:center;gap:5px}.calendar-event-copy p{font-size:11px;color:#817b74;line-height:1.5;margin:2px 0 0}.event-edit-button{border:0;background:transparent;color:#665b9a;font-size:11px;cursor:pointer;align-self:flex-start}.calendar-connection-panel{display:flex;gap:13px}.connection-icon{width:36px;height:36px;border-radius:11px;background:#f0eef9;color:#645b9b;display:grid;place-items:center;flex:none}.calendar-connection-panel h3{font-size:14px;margin:5px 0}.calendar-connection-panel p{font-size:11px;line-height:1.55;color:#817b74;margin:0 0 10px}.connection-status{font-size:10px;color:#77716a}.calendar-local-note{display:flex;gap:8px;align-items:flex-start;padding:0 4px;color:#8a837c;font-size:10px;line-height:1.5}.calendar-local-note svg{flex:none}.agenda-list{display:flex;flex-direction:column}.agenda-day{display:grid;grid-template-columns:55px 1fr;gap:15px;padding:13px 0;border-top:1px solid #efede9}.agenda-date{display:flex;flex-direction:column;align-items:center;gap:4px;color:#827b73;font-size:11px}.agenda-date span{font-size:20px;color:#35322e;font-weight:600}.agenda-items{display:flex;flex-direction:column;gap:7px}.agenda-event{border:0;background:#faf9f7;border-radius:9px;padding:9px 11px;display:flex;align-items:center;gap:9px;text-align:left;cursor:pointer}.agenda-event span:nth-child(2){display:flex;flex-direction:column;gap:4px}.agenda-event b{font-size:12px}.agenda-event small,.agenda-none{font-size:10px;color:#89847e}.event-editor-backdrop{position:fixed;inset:0;background:#211e2c66;z-index:1000;display:grid;place-items:center;padding:18px}.event-editor-dialog{width:min(560px,100%);max-height:90vh;overflow:auto;background:white;border-radius:18px;padding:24px;box-shadow:0 20px 70px #0002}.event-editor-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.event-editor-heading h2{font-size:22px;margin:5px 0 0}.event-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.event-form-field{display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:600;color:#514c46}.event-form-field.full{grid-column:1/-1}.event-form-field input,.event-form-field select,.event-form-field textarea{width:100%;border:1px solid #e6e2dc;border-radius:9px;padding:10px 11px;font:inherit;font-weight:400;color:#302d29;background:white;outline:none}.event-form-field input:focus,.event-form-field select:focus,.event-form-field textarea:focus{border-color:#9589c8;box-shadow:0 0 0 3px #9589c822}.optional-label{font-size:10px;color:#9b958e;font-weight:400}.event-editor-actions{display:flex;align-items:center;gap:9px;margin-top:22px}.event-editor-actions>span{flex:1}.delete-event-button{border:0;background:transparent;color:#b64d49;font-size:12px;cursor:pointer;margin-right:auto}.event-editor-actions .primary-button,.event-editor-actions .outline-button{white-space:nowrap}.calendar-page-intro .primary-button{flex:none}@media(max-width:900px){.calendar-workspace{grid-template-columns:1fr}.calendar-side-column{display:grid;grid-template-columns:1fr 1fr}.calendar-local-note{grid-column:1/-1}}@media(max-width:620px){.calendar-page-intro{align-items:flex-start;flex-direction:column}.calendar-toolbar{align-items:flex-start;flex-direction:column}.calendar-toolbar-actions{width:100%;flex-wrap:wrap}.calendar-day{min-height:67px;padding:7px 4px}.calendar-day-count{font-size:9px}.calendar-weekdays span{font-size:10px}.calendar-side-column{display:flex}.calendar-main-panel,.selected-day-panel,.calendar-connection-panel{padding:15px}.event-editor-dialog{padding:18px}.event-form-grid{gap:11px}.event-editor-actions{flex-wrap:wrap}.event-editor-actions>span{display:none}.event-editor-actions .primary-button{margin-left:auto}}
+   .calendar-page-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:20px}.calendar-workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,.85fr);gap:20px;align-items:start}.calendar-main-panel,.selected-day-panel,.calendar-connection-panel{padding:22px}.calendar-toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:22px}.calendar-toolbar h2{font-size:24px;margin:5px 0 0}.calendar-toolbar-actions{display:flex;align-items:center;gap:7px}.calendar-icon-button,.calendar-today-button{height:36px;min-width:36px;border:1px solid var(--line,#e8e5e1);border-radius:10px;background:white;color:var(--ink,#292724);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:20px}.calendar-today-button{font-size:12px;padding:0 12px}.calendar-view-select-wrap{position:relative;display:inline-flex;align-items:center;margin-left:5px;height:38px;min-width:112px;border:1px solid var(--line,#e8e5e1);border-radius:11px;background:#fff;color:var(--ink,#292724)}.calendar-view-select{appearance:none;-webkit-appearance:none;width:100%;height:100%;border:0;outline:none;background:transparent;color:inherit;font:inherit;font-size:13px;padding:0 32px 0 13px;cursor:pointer}.calendar-view-select-wrap>svg{position:absolute;right:11px;pointer-events:none;color:#777}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.calendar-weekdays,.calendar-month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.calendar-weekdays span{text-align:center;font-size:11px;color:#89847e;padding:0 0 12px;font-weight:600}.calendar-day{min-height:91px;border:0;border-top:1px solid #efede9;border-right:1px solid #efede9;background:white;text-align:left;padding:9px 7px;position:relative;cursor:pointer;color:#35322e;display:flex;flex-direction:column;align-items:flex-start;gap:6px}.calendar-day:nth-child(7n){border-right:0}.calendar-day:hover{background:#faf9f7}.calendar-day.outside-month{background:#fbfaf9;color:#b9b4ad}.calendar-day.is-selected{background:#f1effb;box-shadow:inset 0 0 0 1px #bcb4e9}.calendar-day.is-today .calendar-day-number{background:#302a55;color:white;border-radius:50%;width:25px;height:25px;display:grid;place-items:center}.calendar-day-number{font-size:12px;font-weight:600}.calendar-day-dots{display:flex;gap:4px;min-height:7px}.event-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#9a8ed0;flex:none}.dot-lecture,.accent-lecture{background:#83a9ce}.dot-practical,.accent-practical{background:#72a994}.dot-exam,.accent-exam{background:#d77f79}.dot-clinical,.accent-clinical{background:#c69a65}.dot-personal,.accent-personal{background:#a5a0a0}.dot-group,.accent-group{background:#8d9bc9}.calendar-day-count{font-size:10px;color:#827b73;white-space:nowrap}.calendar-side-column{display:flex;flex-direction:column;gap:16px}.selected-day-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.selected-day-heading h3{font-size:16px;line-height:1.35;margin:7px 0 0}.selected-day-events{margin-top:18px}.calendar-empty-day{display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:12px 2px 4px}.calendar-empty-day b{font-size:13px}.calendar-empty-day span{font-size:12px;color:#89847e;line-height:1.5}.calendar-empty-day .text-link{margin-top:4px}.calendar-event-card{display:flex;gap:11px;border-top:1px solid #efede9;padding:14px 0;position:relative}.event-accent{width:3px;border-radius:4px;background:#9a8ed0;flex:none}.calendar-event-copy{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}.event-category{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:#8a837c}.calendar-event-copy b{font-size:13px;overflow-wrap:anywhere}.calendar-event-copy small{font-size:11px;color:#817b74;display:flex;align-items:center;gap:5px}.calendar-event-copy p{font-size:11px;color:#817b74;line-height:1.5;margin:2px 0 0}.event-edit-button{border:0;background:transparent;color:#665b9a;font-size:11px;cursor:pointer;align-self:flex-start}.calendar-connection-panel{display:flex;gap:13px}.connection-icon{width:36px;height:36px;border-radius:11px;background:#f0eef9;color:#645b9b;display:grid;place-items:center;flex:none}.calendar-connection-panel h3{font-size:14px;margin:5px 0}.calendar-connection-panel p{font-size:11px;line-height:1.55;color:#817b74;margin:0 0 10px}.connection-status{font-size:10px;color:#77716a}.calendar-local-note{display:flex;gap:8px;align-items:flex-start;padding:0 4px;color:#8a837c;font-size:10px;line-height:1.5}.calendar-local-note svg{flex:none}.agenda-list{display:flex;flex-direction:column}.agenda-day{display:grid;grid-template-columns:55px 1fr;gap:15px;padding:13px 0;border-top:1px solid #efede9}.agenda-date{display:flex;flex-direction:column;align-items:center;gap:4px;color:#827b73;font-size:11px}.agenda-date span{font-size:20px;color:#35322e;font-weight:600}.agenda-items{display:flex;flex-direction:column;gap:7px}.agenda-event{border:0;background:#faf9f7;border-radius:9px;padding:9px 11px;display:flex;align-items:center;gap:9px;text-align:left;cursor:pointer}.agenda-event span:nth-child(2){display:flex;flex-direction:column;gap:4px}.agenda-event b{font-size:12px}.agenda-event small,.agenda-none{font-size:10px;color:#89847e}.event-editor-backdrop{position:fixed;inset:0;background:#211e2c66;z-index:1000;display:grid;place-items:center;padding:18px}.event-editor-dialog{width:min(560px,100%);max-height:90vh;overflow:auto;background:white;border-radius:18px;padding:24px;box-shadow:0 20px 70px #0002}.event-editor-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.event-editor-heading h2{font-size:22px;margin:5px 0 0}.event-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.event-form-field{display:flex;flex-direction:column;gap:12px;font-size:12px;font-weight:600;color:#514c46}.event-form-field.full{grid-column:1/-1}.event-form-field input,.event-form-field select,.event-form-field textarea{width:100%;border:1px solid #e6e2dc;border-radius:9px;padding:10px 11px;font:inherit;font-weight:400;color:#302d29;background:white;outline:none}.event-form-field input:focus,.event-form-field select:focus,.event-form-field textarea:focus{border-color:#9589c8;box-shadow:0 0 0 3px #9589c822}.optional-label{font-size:10px;color:#9b958e;font-weight:400}.event-editor-actions{display:flex;align-items:center;gap:9px;margin-top:22px}.event-editor-actions>span{flex:1}.delete-event-button{border:0;background:transparent;color:#b64d49;font-size:12px;cursor:pointer;margin-right:auto}.event-editor-actions .primary-button,.event-editor-actions .outline-button{white-space:nowrap}.calendar-page-intro .primary-button{flex:none}@media(max-width:900px){.calendar-workspace{grid-template-columns:1fr}.calendar-side-column{display:grid;grid-template-columns:1fr 1fr}.calendar-local-note{grid-column:1/-1}}@media(max-width:620px){.calendar-page-intro{align-items:flex-start;flex-direction:column}.calendar-toolbar{align-items:flex-start;flex-direction:column}.calendar-toolbar-actions{width:100%;flex-wrap:wrap}.calendar-day{min-height:67px;padding:7px 4px}.calendar-day-count{font-size:9px}.calendar-weekdays span{font-size:10px}.calendar-side-column{display:flex}.calendar-main-panel,.selected-day-panel,.calendar-connection-panel{padding:15px}.event-editor-dialog{padding:18px}.event-form-grid{gap:11px}.event-editor-actions{flex-wrap:wrap}.event-editor-actions>span{display:none}.event-editor-actions .primary-button{margin-left:auto}}
 .calendar-preferences-content{display:flex;flex-direction:column;gap:18px;margin:18px 0}.reminder-options-field{border:0;padding:0;margin:0;min-width:0}.reminder-options-field legend{font-size:13px;font-weight:650;margin-bottom:10px}.reminder-options-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;padding:12px;border:1px solid #eeeae5;border-radius:12px}.reminder-option{display:flex;align-items:center;gap:8px;font-size:12px;color:#45413d}.reminder-option input{accent-color:#6557a5}.reminder-help-text{display:block;color:#817a72;font-size:11px;margin-top:8px}@media(max-width:520px){.reminder-options-grid{grid-template-columns:1fr}}.notification-preference-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px;border:1px solid #eeeae5;border-radius:12px}.notification-preference-row b{font-size:13px}.notification-preference-row p,.calendar-reminder-note{font-size:11px;line-height:1.55;color:#817b74;margin:6px 0}.notification-preference-row small{font-size:10px;color:#918a82}.notification-toggle{display:flex;align-items:center;gap:9px;font-size:12px;color:#49443e}.notification-toggle input{accent-color:#7466b4;width:16px;height:16px}.calendar-reminder-note{padding:11px 12px;background:#f8f7f4;border-radius:9px;margin:0}.calendar-view-switch{flex-wrap:wrap}@media(max-width:720px){.calendar-toolbar{align-items:flex-start;flex-direction:column}.calendar-toolbar-actions{width:100%;flex-wrap:wrap}.calendar-view-switch{order:5;width:100%;justify-content:space-between;margin:5px 0 0}.notification-preference-row{align-items:flex-start;flex-direction:column}}
+
+.auth-field-stack {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 20px !important;
+  width: 100%;
+}
+
+.auth-field-stack .event-form-field {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  width: 100% !important;
+  gap: 14px !important;
+}
+
+.auth-field-stack .event-form-field input {
+  display: block;
+  width: 100%;
+}
   `}
 </style>
-  <aside className="sidebar"><div className="brand"><div className="brand-mark"><Layers3 size={21}/></div><span>vault<span className="brand-period">.</span></span></div><div className="side-label">WORKSPACE</div><nav className="side-nav">{nav.map(({name,icon:Icon})=><button key={name} onClick={()=>go(name)} className={section===name?'nav-item active':'nav-item'}><Icon size={18}/><span>{name}</span>{name==='Groups'&&<i className="nav-count">2</i>}</button>)}</nav><div className="side-bottom"><div className="side-card"><div className="side-card-icon"><Sparkles size={16}/></div><strong>Your space, your pace.</strong><p>Build steady learning habits, one session at a time.</p></div><button className="profile-mini" onClick={()=>go('Profile')}><div className="avatar">M</div><span><b>Martins</b><small>Medical student</small></span><MoreHorizontal size={18}/></button></div></aside>
-  <section className="main-area"><header className="topbar"><button className="mobile-brand" onClick={()=>go('Home')}><span className="brand-mark"><Layers3 size={18}/></span><b>vault<span className="brand-period">.</span></b></button><div className="crumb"><span>Workspace</span><span className="crumb-slash">/</span><b>{section}</b></div><div className="top-actions"><label className="searchbox"><Search size={16}/><input value={query} onChange={e=>{setQuery(e.target.value);if(e.target.value)setSection('Learn')}} placeholder="Search your Vault"/><kbd>⌘ K</kbd></label><button className="icon-button theme-toggle" aria-label={theme==='dark'?'Switch to light mode':'Switch to dark mode'} title={theme==='dark'?'Switch to light mode':'Switch to dark mode'} aria-pressed={theme==='dark'} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="icon-button" aria-label="Settings" onClick={()=>go('Profile')}><Settings2 size={18}/></button><div className="avatar top-avatar">M</div></div></header>
+  <aside className="sidebar"><div className="brand"><div className="brand-mark"><Layers3 size={21}/></div><span>vault<span className="brand-period">.</span></span></div><div className="side-label">WORKSPACE</div><nav className="side-nav">{nav.map(({name,icon:Icon})=><button key={name} onClick={()=>go(name)} className={section===name?'nav-item active':'nav-item'}><Icon size={18}/><span>{name}</span>{name==='Groups'&&<i className="nav-count">2</i>}</button>)}</nav><div className="side-bottom"><div className="side-card"><div className="side-card-icon"><Sparkles size={16}/></div><strong>Your space, your pace.</strong><p>Build steady learning habits, one session at a time.</p></div><button className="profile-mini" onClick={()=>go('Profile')}><div className="avatar">{(accountProfileName || 'Chief').charAt(0).toUpperCase()}</div><span><b>{accountProfileName || 'Chief'}</b><small>Medical student</small></span><MoreHorizontal size={18}/></button></div></aside>
+  <section className="main-area"><header className="topbar"><button className="mobile-brand" onClick={()=>go('Home')}><span className="brand-mark"><Layers3 size={18}/></span><b>vault<span className="brand-period">.</span></b></button><div className="crumb"><span>Workspace</span><span className="crumb-slash">/</span><b>{section}</b></div><div className="top-actions"><label className="searchbox"><Search size={16}/><input value={query} onChange={e=>{setQuery(e.target.value);if(e.target.value)setSection('Learn')}} placeholder="Search your Vault"/><kbd>⌘ K</kbd></label><button className="icon-button theme-toggle" aria-label={theme==='dark'?'Switch to light mode':'Switch to dark mode'} title={theme==='dark'?'Switch to light mode':'Switch to dark mode'} aria-pressed={theme==='dark'} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="icon-button" aria-label="Settings" onClick={()=>go('Profile')}><Settings2 size={18}/></button><div className="avatar top-avatar">{(accountProfileName || 'Chief').charAt(0).toUpperCase()}</div></div></header>
   <div className="content">
    {Object.keys(quarantinedKeys).length > 0 && (
     <aside className="assessment-validation-alert" role="alert" style={{margin:'0 0 20px',padding:'14px 16px',borderRadius:'10px'}}>
@@ -403,7 +757,7 @@ try {
     </aside>
    )}
    {section==='Home'&&<>
-    <div className="welcome-row"><div><div className="eyebrow">FRIDAY, 30 OCTOBER 2026</div><h1>{greet}, Martins <span className="wave">✳</span></h1><p className="subheading">A little progress, consistently made, goes a long way.</p></div><div className="welcome-actions"><button className="outline-button" onClick={()=>go('Schedule')}><CalendarDays size={16}/> View schedule</button></div></div>
+    <div className="welcome-row"><div><div className="eyebrow">{todayLabel}</div><h1>{greet}, {accountProfileName || 'Chief'} <span className="wave">✳</span></h1><p className="subheading">A little progress, consistently made, goes a long way.</p></div><div className="welcome-actions"><button className="outline-button" onClick={()=>go('Schedule')}><CalendarDays size={16}/> View schedule</button></div></div>
     <div className="hero-card"><div className="hero-copy"><div className="hero-kicker"><span className="live-dot"/> YOUR LEARNING SPACE</div><h2>Make room for<br/><em>what matters.</em></h2><p>Your resources, study groups and academic progress — together in one place.</p><button className="hero-button" onClick={()=>go('Learn')}>Explore learning <ArrowRight size={16}/></button></div><div className="hero-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="art-book"><BookOpen size={56} strokeWidth={1.25}/></div><div className="art-chip chip-one"><CheckCircle2 size={15}/> Keep going</div><div className="art-chip chip-two"><AudioLines size={16}/> Learn your way</div><div className="art-spark">✳</div></div></div>
     <div className="section-heading"><div><div className="eyebrow">PICK UP WHERE YOU LEFT OFF</div><h2>My learning</h2></div><button className="text-link" onClick={()=>go('Learn')}>All courses <ArrowRight size={15}/></button></div>
     {stage==='Preclinicals'?<div className="course-grid">{courses.map(c=><button className="course-card" key={c.name} onClick={()=>go('Learn')}><div className="course-top"><span className={'course-icon '+c.color}>{c.icon}</span><span className="more"><MoreHorizontal size={18}/></span></div><div className="course-stage">{c.stage}</div><h3>{c.name}</h3><div className="course-meta"><span>{c.topics}</span><span>{c.progress}%</span></div><div className="progress-track"><span style={{width:c.progress+'%'}}/></div></button>)}</div>:<div className="stage-home-empty"><div className="banner-symbol"><BookOpen size={25}/></div><div><b>Your {stage} space is selected</b><p>Its course catalogue and published resources will appear here as they are added. You can still explore the other stages in Learn.</p></div><button className="small-link" onClick={()=>go('Learn')}>Explore {stage} <ArrowRight size={14}/></button></div>}
@@ -432,7 +786,7 @@ try {
      </aside>
     </div>
    </>}
-   {section==='Profile'&&<><div className="page-intro"><div className="eyebrow">YOUR ACCOUNT</div><h1>Profile <span className="wave">✳</span></h1><p className="subheading">Your identity and preferences in Vault.</p></div><div className="profile-card"><div className="profile-cover"/><div className="profile-body"><div className="avatar profile-avatar">M</div><h2>Martins</h2><p>Medical student · {stage}</p><span className="private-tag"><ShieldCheck size={14}/> Private profile</span></div></div><div className="profile-settings"><div className="setting-row appearance-setting-row"><div className="setting-icon"><Sun size={18}/></div><div className="appearance-setting-copy"><b>Appearance</b><span>Choose how Vault looks</span></div><select className="appearance-select" aria-label="Appearance preference" value={themePreference} onChange={e=>applyThemePreference(e.target.value as 'system'|'light'|'dark')}><option value="system">Automatic</option><option value="light">Light</option><option value="dark">Dark</option></select></div><button className="setting-row setting-stage-button" onClick={openStageSettings}><div className="setting-icon"><GraduationCap size={18}/></div><div><b>Learning stage</b><span>{stage} · Change your primary stage</span></div><ChevronDown size={17}/></button><div className="setting-row"><div className="setting-icon"><Bookmark size={18}/></div><div><b>My collections</b><span>Your saved learning resources</span></div><ArrowRight size={17}/></div><div className="setting-row"><div className="setting-icon"><Activity size={18}/></div><div><b>My progress</b><span>Your personal learning history</span></div><ArrowRight size={17}/></div><div className="setting-row"><div className="setting-icon"><ShieldCheck size={18}/></div><div><b>Privacy and data</b><span>Sharing and account controls</span></div><ArrowRight size={17}/></div></div></>}
+   {section==='Profile'&&<><div className="page-intro"><div className="eyebrow">YOUR ACCOUNT</div><h1>Profile <span className="wave">✳</span></h1><p className="subheading">Your identity and preferences in Vault.</p></div><AccountAccessPanel stage={stage} onProfileNameChange={setAccountProfileName} onAccessStateChange={setAccessState}/><div className="profile-card"><div className="profile-cover"/><div className="profile-body"><div className="avatar profile-avatar">{(accountProfileName || 'Chief').charAt(0).toUpperCase()}</div><h2>{accountProfileName || 'Chief'}</h2><p>Medical student · {stage}</p><span className="private-tag"><ShieldCheck size={14}/> Private profile</span></div></div><div className="profile-settings"><div className="setting-row appearance-setting-row"><div className="setting-icon"><Sun size={18}/></div><div className="appearance-setting-copy"><b>Appearance</b><span>Choose how Vault looks</span></div><select className="appearance-select" aria-label="Appearance preference" value={themePreference} onChange={e=>applyThemePreference(e.target.value as 'system'|'light'|'dark')}><option value="system">Automatic</option><option value="light">Light</option><option value="dark">Dark</option></select></div><button className="setting-row setting-stage-button" onClick={openStageSettings}><div className="setting-icon"><GraduationCap size={18}/></div><div><b>Learning stage</b><span>{stage} · Change your primary stage</span></div><ChevronDown size={17}/></button><div className="setting-row"><div className="setting-icon"><Bookmark size={18}/></div><div><b>My collections</b><span>Your saved learning resources</span></div><ArrowRight size={17}/></div><div className="setting-row"><div className="setting-icon"><Activity size={18}/></div><div><b>My progress</b><span>Your personal learning history</span></div><ArrowRight size={17}/></div><div className="setting-row"><div className="setting-icon"><ShieldCheck size={18}/></div><div><b>Privacy and data</b><span>Sharing and account controls</span></div><ArrowRight size={17}/></div></div></>}
    {showGroupEditor&&<div className="event-editor-backdrop" role="presentation"><section className="event-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="group-editor-title"><div className="event-editor-heading"><div><div className="eyebrow">STUDY TOGETHER</div><h2 id="group-editor-title">Create a group</h2></div><button className="calendar-icon-button" onClick={()=>setShowGroupEditor(false)} aria-label="Close"><X size={18}/></button></div><div className="event-form-grid"><label className="event-form-field full">Group name<input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="e.g. Upper limb revision circle"/></label><label className="event-form-field full">Purpose <span className="optional-label">Optional</span><textarea rows={2} value={groupDescription} onChange={e=>setGroupDescription(e.target.value)} placeholder="What will members work on together?"/></label><label className="event-form-field">Learning stage<select value={groupStage} onChange={e=>{setGroupStage(e.target.value as LearningStage);setGroupCourses([])}}><option>Preclinicals</option><option>Clinicals</option></select></label><label className="event-form-field">Group visibility<select value={groupVisibility} onChange={e=>setGroupVisibility(e.target.value as 'private'|'discoverable')}><option value="private">Private · Invite-based later</option><option value="discoverable">Discoverable · Later directory</option></select></label><fieldset className="event-form-field full"><legend>Courses <span className="optional-label">Select one or more</span></legend><div className="reminder-options-grid">{groupCourseOptions.map(c=><label className="reminder-option" key={c}><input type="checkbox" checked={groupCourses.includes(c)} onChange={e=>setGroupCourses(current=>e.target.checked?[...current,c]:current.filter(x=>x!==c))}/>{c}</label>)}</div></fieldset></div><div className="event-editor-actions"><span/><button className="outline-button" onClick={()=>setShowGroupEditor(false)}>Cancel</button><button className="primary-button" onClick={createLocalGroup}>Create group</button></div></section></div>}
    {showActivityEditor&&(activityOwner==='personal'||activeGroup)&&<div className="event-editor-backdrop" role="presentation"><section className="event-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-editor-title"><div className="event-editor-heading"><div><div className="eyebrow">{activityOwner==='personal'?'PERSONAL LEARNING':'GROUP PRACTICE'}</div><h2 id="activity-editor-title">{activityOwner==='personal'?'Create a personal assessment':'Create a group activity'}</h2></div><button className="calendar-icon-button" onClick={()=>setShowActivityEditor(false)} aria-label="Close"><X size={18}/></button></div><div className="event-form-grid"><label className={activityTitleError?"event-form-field full invalid-field":"event-form-field full"}>Activity title<input autoFocus required aria-invalid={!!activityTitleError} aria-describedby={activityTitleError?"activity-title-error":undefined} value={activityTitle} onChange={e=>{setActivityTitle(e.target.value);if(e.target.value.trim()){setActivityTitleError('');setActivityFormError('')}}} placeholder="e.g. Upper limb spot test"/>{activityTitleError&&<span id="activity-title-error" className="field-error" role="alert">{activityTitleError}</span>}</label><label className="event-form-field full">Instructions <span className="optional-label">Optional</span><textarea rows={2} value={activityDescription} onChange={e=>setActivityDescription(e.target.value)} placeholder="What should participants prepare?"/></label><label className="event-form-field">Format<select value={activityFormat} onChange={e=>setActivityFormat(e.target.value)}>{['MCQ','Multiple response','True/false','Matching','Fill in the gap','Short answer','Essay','Case-based','Short OSCE','Long OSCE','Steeplechase','Image identification','Practical checklist'].map(f=><option key={f}>{f}</option>)}</select></label><label className="event-form-field">Course / discipline<input list="activity-course-suggestions" value={activityCourse} onChange={e=>setActivityCourse(e.target.value)} placeholder="Type a course or discipline"/><datalist id="activity-course-suggestions">{[...new Set([...(activeGroup?.courses||[]),...(activityOwner==='personal'?(stage==='Clinicals'?clinicalCourses.filter(c=>!c.archived).map(c=>c.name):['Anatomy','Physiology','Biochemistry']):(activeGroup?.learningStage==='Clinicals'?clinicalCourses.filter(c=>!c.archived).map(c=>c.name):['Anatomy','Physiology','Biochemistry']))])].map(c=><option key={c} value={c}/>)}</datalist></label><label className="event-form-field">Date<input type="date" value={activityDate} onChange={e=>setActivityDate(e.target.value)}/></label><label className="event-form-field">Start time<input type="time" value={activityTime} onChange={e=>setActivityTime(e.target.value)}/></label><label className="event-form-field">Duration (minutes)<input type="number" min="1" max="600" value={activityDuration} onChange={e=>setActivityDuration(Math.max(1,Number(e.target.value)))}/></label><label className="event-form-field">Question count<input type="number" min="1" max="500" value={activityQuestionCount} onChange={e=>setActivityQuestionCount(Math.max(1,Number(e.target.value)))}/></label>{activityOwner==='group'?<label className="event-form-field">Access<select value={activityAccess} onChange={e=>setActivityAccess(e.target.value as LocalActivity['access'])}><option value="group_only">Group members only</option><option value="share_link">Share-link preview</option><option value="vault_discovery">Vault-wide discovery preview</option></select></label>:<div className="event-form-field"><span>Visibility</span><div className="access-pill">Private · only you</div></div>}<label className="event-form-field">Attempts<select value={activityAttempts} onChange={e=>setActivityAttempts(e.target.value as '1'|'2'|'unlimited')}><option value="1">1 attempt</option><option value="2">2 attempts</option><option value="unlimited">Unlimited</option></select></label><label className="event-form-field">Feedback<select value={activityFeedback} onChange={e=>setActivityFeedback(e.target.value as LocalActivity['feedback'])}><option value="after_each">After each question</option><option value="after_submission">After submission</option><option value="never">No feedback</option></select></label><label className="notification-toggle full"><input type="checkbox" checked={activityShuffle} onChange={e=>setActivityShuffle(e.target.checked)}/> Shuffle questions (configuration preview)</label></div><p className="fine-print">{activityOwner==='personal'?'This assessment belongs to you and is private on this device. Add questions in the next step; no group is required.':'This creates a group activity record and assessment configuration preview only. It does not yet contain questions, score attempts or enforce access outside this browser.'}</p><div className="event-editor-actions"><span/><button className="outline-button" onClick={()=>createLocalActivity(false)}>Save draft</button><button className="primary-button" onClick={()=>createLocalActivity(true)}>Publish locally</button></div>{activityFormError&&<div className="activity-form-error-summary" role="alert" aria-live="assertive"><strong>We couldn't create this activity.</strong><span>{activityFormError}</span><span>Check the field highlighted in red above.</span></div>}</section></div>}
    {showAssessmentBuilder&&selectedAssessmentActivity&&<div className="event-editor-backdrop" role="presentation"><section className="event-editor-dialog assessment-dialog" role="dialog" aria-modal="true" aria-labelledby="assessment-builder-title"><div className="event-editor-heading"><div><div className="eyebrow">ASSESSMENT BUILDER</div><h2 id="assessment-builder-title">{selectedAssessmentActivity.title}</h2><p className="subheading">Add questions to this scheduled activity. The activity format is selected by default; you can change the format for individual questions.</p></div><button className="calendar-icon-button" onClick={()=>setShowAssessmentBuilder(false)} aria-label="Close"><X size={18}/></button></div><div className="assessment-config-strip"><span><Clock3 size={14}/> {selectedAssessmentActivity.duration} min</span><span>{selectedAssessmentActivity.attempts==='unlimited'?'Unlimited attempts':`${selectedAssessmentActivity.attempts} attempt(s)`}</span><span>{selectedAssessmentActivity.shuffle?'Question shuffle on':'Question shuffle off'}</span><span>{selectedAssessmentActivity.feedback.replace(/_/g,' ')}</span></div><div className="assessment-builder-grid"><div className="assessment-question-form"><h3>{editingMCQId?'Edit question':'Add a question'}</h3>{selectedAssessmentActivity.assessmentPublished&&<p className="assessment-locked-note">This assessment is published. Its questions are locked to protect recorded attempts.</p>}<label className="event-form-field">Question format<select disabled={!!selectedAssessmentActivity.assessmentPublished} value={mcqKind} onChange={e=>{const kind=e.target.value as 'single'|'multiple'|'true_false'|'matching'|'fill_blank'|'practical'|'image_identification';setMcqKind(kind);setMcqCorrectIndex(0);setMcqCorrectIndices(kind==='multiple'?[0,1]:[0]);if(kind==='true_false')setMcqOptions(['True','False','','']);else if(mcqKind==='true_false')setMcqOptions(['','','','']);}}><option value="single">Single best answer (MCQ)</option><option value="multiple">Multiple response</option><option value="true_false">True / False</option><option value="matching">Matching</option><option value="fill_blank">Fill in the gap</option><option value="practical">Practical / OSCE station</option><option value="image_identification">Image-based identification</option></select></label><label className={`event-form-field full ${mcqError&&!mcqPrompt.trim()?'invalid-field':''}`}>Question<input disabled={!!selectedAssessmentActivity.assessmentPublished} value={mcqPrompt} onChange={e=>setMcqPrompt(e.target.value)} placeholder={mcqKind==='practical'?'Describe the task the candidate must perform':mcqKind==='image_identification'?'What should the learner identify in this image?':'Enter the question stem'}/></label>{['practical','image_identification'].includes(mcqKind)&&<div className="event-form-field full practical-authoring-panel"><label className="event-form-field full">Station label <span className="optional-label">Optional</span><input value={mcqStationTitle} disabled={!!selectedAssessmentActivity.assessmentPublished} onChange={e=>setMcqStationTitle(e.target.value)} placeholder="e.g. Station 1 · Identify the structure"/></label><label className="event-form-field full">Station instructions <span className="optional-label">Optional</span><textarea rows={2} value={mcqStationInstructions} disabled={!!selectedAssessmentActivity.assessmentPublished} onChange={e=>setMcqStationInstructions(e.target.value)} placeholder="Candidate instructions, task or clinical context"/></label><label className="event-form-field">Station time (minutes)<input type="number" min="1" max="60" value={mcqStationDuration} disabled={!!selectedAssessmentActivity.assessmentPublished} onChange={e=>setMcqStationDuration(Math.max(1,Number(e.target.value)))}/></label><label className="event-form-field full">Station image <span className="optional-label">Optional for practical stations; required for image identification</span><input type="file" accept="image/*" disabled={!!selectedAssessmentActivity.assessmentPublished} onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>600000){setMcqError('Choose an image under 600 KB to protect this browser’s local storage.');e.currentTarget.value='';return;}const reader=new FileReader();reader.onload=()=>{if(typeof reader.result==='string'){setMcqImageData(reader.result);setMcqError('');}};reader.readAsDataURL(file);}}/></label>{mcqImageData&&<div className="practical-image-preview"><img src={mcqImageData} alt="Uploaded station reference"/><button type="button" className="mini-action danger" disabled={!!selectedAssessmentActivity.assessmentPublished} onClick={()=>setMcqImageData('')}>Remove image</button></div>}{mcqKind==='practical'?<div className="event-form-field full"><b>Performance checklist <span className="optional-label">Optional</span></b><p className="fine-print">Use this only when the station has specific observable steps to assess. During local practice, learners tick the steps they believe they completed; this is self-check scoring, not examiner marking. Leave it empty if the station does not need a checklist.</p>{mcqChecklistItems.map((item,index)=><div className="mcq-option-row" key={index}><input value={item} disabled={!!selectedAssessmentActivity.assessmentPublished} onChange={e=>setMcqChecklistItems(current=>current.map((v,i)=>i===index?e.target.value:v))} placeholder={`Checklist criterion ${index+1}`}/><button type="button" className="mini-action danger" disabled={!!selectedAssessmentActivity.assessmentPublished} onClick={()=>setMcqChecklistItems(current=>current.filter((_,i)=>i!==index))}>Remove</button></div>)}<button type="button" className="outline-button" disabled={!!selectedAssessmentActivity.assessmentPublished||mcqChecklistItems.length>=12} onClick={()=>setMcqChecklistItems(current=>[...current,''])}>Add checklist item</button></div>:<label className="event-form-field full">Accepted identification <input value={mcqCorrectText} disabled={!!selectedAssessmentActivity.assessmentPublished} onChange={e=>setMcqCorrectText(e.target.value)} placeholder="e.g. Median nerve"/><small className="fine-print">Automatic marking ignores capitalisation and surrounding spaces; other spelling must match exactly.</small></label>}</div>}{mcqKind==='matching'?<div className="mcq-option-editor"><p className="fine-print">Enter each correct left-to-right pair. Learners will match the left items to the right items.</p>{mcqMatchingPairs.map((pair,index)=><div className="mcq-option-row" key={index}><input aria-label={`Left matching item ${index+1}`} disabled={!!selectedAssessmentActivity.assessmentPublished} value={pair.left} onChange={e=>setMcqMatchingPairs(current=>current.map((item,i)=>i===index?{...item,left:e.target.value}:item))} placeholder={`Left item ${index+1}`}/><span>↔</span><input aria-label={`Right matching item ${index+1}`} disabled={!!selectedAssessmentActivity.assessmentPublished} value={pair.right} onChange={e=>setMcqMatchingPairs(current=>current.map((item,i)=>i===index?{...item,right:e.target.value}:item))} placeholder={`Matching answer ${index+1}`}/><button type="button" className="mini-action danger" disabled={!!selectedAssessmentActivity.assessmentPublished||mcqMatchingPairs.length<=2} onClick={()=>setMcqMatchingPairs(current=>current.filter((_,i)=>i!==index))}>Remove</button></div>)}<button type="button" className="outline-button" disabled={!!selectedAssessmentActivity.assessmentPublished||mcqMatchingPairs.length>=8} onClick={()=>setMcqMatchingPairs(current=>[...current,{left:'',right:''}])}>Add pair</button></div>:mcqKind==='fill_blank'?<label className="event-form-field full">Accepted answer<input disabled={!!selectedAssessmentActivity.assessmentPublished} value={mcqCorrectText} onChange={e=>setMcqCorrectText(e.target.value)} placeholder="Enter the correct word or phrase"/><small className="fine-print">The learner types an answer. Matching ignores capitalisation and surrounding spaces; spelling must otherwise match exactly.</small></label>:<div className="mcq-option-editor">{(mcqKind==='true_false'?['True','False']:mcqOptions).map((option,index)=><div className="mcq-option-row" key={index}><label className="mcq-correct-choice"><input disabled={!!selectedAssessmentActivity.assessmentPublished} type={mcqKind==='multiple'?'checkbox':'radio'} name="mcq-correct" checked={mcqKind==='multiple'?mcqCorrectIndices.includes(index):mcqCorrectIndex===index} onChange={()=>{if(mcqKind==='multiple')setMcqCorrectIndices(current=>current.includes(index)?current.filter(v=>v!==index):[...current,index]);else{setMcqCorrectIndex(index);setMcqCorrectIndices([index]);}}}/><span>{String.fromCharCode(65+index)}</span></label>{mcqKind==='true_false'?<span>{option}</span>:<input disabled={!!selectedAssessmentActivity.assessmentPublished} aria-label={`Option ${index+1}`} value={option} onChange={e=>setMcqOptions(current=>current.map((v,i)=>i===index?e.target.value:v))} placeholder={`Answer option ${index+1}`}/>}</div>)}</div>}<p className="fine-print">{mcqKind==='multiple'?'Select every correct answer. Learners must select the complete correct set.':mcqKind==='true_false'?'Choose whether the statement is true or false.':mcqKind==='matching'?'All pairs must be matched correctly to earn the points.':mcqKind==='fill_blank'?'Learners enter the missing word or phrase.':'Select one correct answer.'}</p><label className="event-form-field full">Explanation <span className="optional-label">Optional</span><textarea disabled={!!selectedAssessmentActivity.assessmentPublished} rows={2} value={mcqExplanation} onChange={e=>setMcqExplanation(e.target.value)} placeholder="Explain why the correct answer is right"/></label><label className="event-form-field">Points<input disabled={!!selectedAssessmentActivity.assessmentPublished} type="number" min="1" max="100" value={mcqPoints} onChange={e=>setMcqPoints(Math.max(1,Number(e.target.value)))}/></label><label className="event-form-field">Topic / tag <span className="optional-label">Optional</span><input disabled={!!selectedAssessmentActivity.assessmentPublished} value={mcqTopic} onChange={e=>setMcqTopic(e.target.value)} placeholder="e.g. Upper limb"/></label><label className="event-form-field">Difficulty<select disabled={!!selectedAssessmentActivity.assessmentPublished} value={mcqDifficulty} onChange={e=>setMcqDifficulty(e.target.value as 'Easy'|'Moderate'|'Difficult')}><option>Easy</option><option>Moderate</option><option>Difficult</option></select></label>{mcqError&&<div className="assessment-validation-alert" role="alert"><strong>Action needed</strong><span>{mcqError}</span></div>}{!selectedAssessmentActivity.assessmentPublished&&<div className="mcq-form-actions"><button className="primary-button" onClick={saveMCQQuestion}>{editingMCQId?'Save changes':<><Plus size={15}/> Save question</>}</button>{editingMCQId&&<button className="outline-button" onClick={cancelEditMCQ}>Cancel edit</button>}</div>}</div><div className="assessment-question-list"><div className="assessment-list-heading"><h3>Question bank</h3><span>{questionsForAssessment.length}</span></div><div className="question-bank-tools"><input aria-label="Search questions or topics" value={questionFilter} onChange={e=>setQuestionFilter(e.target.value)} placeholder="Search question or topic"/><select aria-label="Filter by difficulty" value={questionDifficultyFilter} onChange={e=>setQuestionDifficultyFilter(e.target.value)}><option>All</option><option>Easy</option><option>Moderate</option><option>Difficult</option></select></div><div className="question-bank-toolbar"><span>{visibleAssessmentQuestions.length} shown</span><button className="mini-action" onClick={()=>setShowAssessmentPreview(v=>!v)}>{showAssessmentPreview?'Hide preview':'Preview assessment'}</button></div>{showAssessmentPreview&&<div className="assessment-preview-panel"><b>Learner preview</b><p>Questions appear in this order. Correct answers and explanations are hidden.</p>{questionsForAssessment.map((q,index)=><article key={q.id}><span>QUESTION {index+1}</span><b>{q.prompt}</b>{['practical','image_identification'].includes(q.kind||'')&&q.imageData&&<img className="assessment-question-image" src={q.imageData} alt="Station reference"/>}{q.kind==='practical'&&<div><p>{q.stationTitle||'Practical station'} · {q.stationDuration||5} min</p>{q.stationInstructions&&<p>{q.stationInstructions}</p>}<ul>{(q.checklistItems||[]).map((item,i)=><li key={i}>{item}</li>)}</ul></div>}{q.kind==='image_identification'&&<p>Identify the structure / finding shown.</p>}{q.kind==='matching'?<div><p>Match each item:</p><ol>{(q.matchingPairs||[]).map((pair,i)=><li key={i}>{pair.left}</li>)}</ol><p>Available matches: {(q.matchingPairs||[]).slice().reverse().map(pair=>pair.right).join(' · ')}</p></div>:q.kind==='fill_blank'?<p>Typed response: ______</p>:<ol type="A">{q.options.map((option,i)=><li key={i}>{option}</li>)}</ol>}</article>)}</div>}{questionsForAssessment.length===0?<p className="fine-print">No questions yet. Add your first question.</p>:visibleAssessmentQuestions.length===0?<p className="fine-print">No questions match these filters.</p>:visibleAssessmentQuestions.map((q,index)=><article className="assessment-question-item" key={q.id}><div><span className="eyebrow">QUESTION {questionsForAssessment.findIndex(item=>item.id===q.id)+1} · {q.kind==='multiple'?'MULTIPLE RESPONSE':q.kind==='true_false'?'TRUE / FALSE':q.kind==='matching'?'MATCHING':q.kind==='fill_blank'?'FILL IN THE GAP':q.kind==='practical'?'PRACTICAL STATION':q.kind==='image_identification'?'IMAGE IDENTIFICATION': 'MCQ'} · {q.points} PT{q.points===1?'':'S'} · {q.difficulty||'Moderate'}</span>{q.stationTitle&&<small className="question-topic-tag">{q.stationTitle} · {q.stationDuration||5} min</small>}<b>{q.prompt}</b>{q.topic&&<small className="question-topic-tag">{q.topic}</small>}{['practical','image_identification'].includes(q.kind||'')&&q.imageData&&<img className="assessment-question-image" src={q.imageData} alt="Station reference"/>}{q.kind==='practical'&&<div><p>{q.stationTitle||'Practical station'} · {q.stationDuration||5} min</p>{q.stationInstructions&&<p>{q.stationInstructions}</p>}<ul>{(q.checklistItems||[]).map((item,i)=><li key={i}>{item}</li>)}</ul></div>}{q.kind==='image_identification'&&<p>Accepted identification: <b>{q.correctText}</b></p>}{q.kind==='matching'?<ol>{(q.matchingPairs||[]).map((pair,i)=><li key={i}>{pair.left} ↔ {pair.right}</li>)}</ol>:q.kind==='fill_blank'?<p>Accepted answer: <b>{q.correctText}</b></p>:<ol type="A">{q.options.map((o,i)=><li key={i} className={(q.correctIndices||[q.correctIndex]).includes(i)?'correct-option':''}>{o}{(q.correctIndices||[q.correctIndex]).includes(i)?' ✓':''}</li>)}</ol>}{q.explanation&&<small>{q.explanation}</small>}</div><div className="mcq-question-actions"><button className="mini-action" title="Move question up" aria-label="Move question up" disabled={!!selectedAssessmentActivity.assessmentPublished||questionsForAssessment.findIndex(item=>item.id===q.id)===0} onClick={()=>moveMCQQuestion(q.id,-1)}>↑</button><button className="mini-action" title="Move question down" aria-label="Move question down" disabled={!!selectedAssessmentActivity.assessmentPublished||questionsForAssessment.findIndex(item=>item.id===q.id)===questionsForAssessment.length-1} onClick={()=>moveMCQQuestion(q.id,1)}>↓</button><button className="mini-action" disabled={!!selectedAssessmentActivity.assessmentPublished} onClick={()=>beginEditMCQ(q)}>Edit</button><button className="mini-action danger" disabled={!!selectedAssessmentActivity.assessmentPublished} onClick={()=>deleteMCQQuestion(q.id)}>Remove</button></div></article>)}</div></div>{mcqError&&questionsForAssessment.length===0&&<div className="assessment-validation-alert" role="alert"><strong>Action needed</strong><span>{mcqError}</span></div>}<div className="event-editor-actions"><span className="fine-print">Saved on this device only</span><button className="outline-button" onClick={()=>setShowAssessmentBuilder(false)}>Done</button><button className="primary-button" disabled={!supportedAssessmentFormats.includes(selectedAssessmentActivity.format)||!!selectedAssessmentActivity.assessmentPublished} onClick={()=>{if(questionsForAssessment.length===0){setMcqError('Add at least one question before publishing this assessment. An uploaded image is part of a question; it does not create a question by itself.');return;}setMcqError('');persistActivities(groupActivities.map(a=>a.id===selectedAssessmentActivity.id?{...a,status:'published',assessmentPublished:true,questionCount:questionsForAssessment.length}:a));setNotice('Assessment published locally. Questions are now locked.');setShowAssessmentBuilder(false);}}>{selectedAssessmentActivity.assessmentPublished?'Assessment published':'Publish assessment'}</button></div><p className="fine-print">Publishing locks this local question set for practice in this browser prototype. Server-side immutable versions and multi-user delivery are not connected yet.</p></section></div>}
