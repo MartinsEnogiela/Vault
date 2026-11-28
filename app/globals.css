@@ -460,3 +460,419 @@ html[data-theme="dark"] .appearance-select option{background:#202b23;color:#e8ee
   display: block;
   width: 100%;
 }
+/* Group invitation toggle switches */
+.invite-toggle-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  margin:14px 0;
+  color:var(--text);
+  font-size:13px;
+  font-weight:600;
+}
+
+.invite-toggle{
+  position:relative;
+  display:inline-flex;
+  align-items:center;
+  flex-shrink:0;
+  width:46px;
+  height:26px;
+}
+
+.invite-toggle input{
+  position:absolute;
+  width:1px;
+  height:1px;
+  opacity:0;
+}
+
+.invite-toggle-track{
+  width:46px;
+  height:26px;
+  border-radius:20px;
+  background:#aab3aa;
+  transition:background .2s ease;
+  cursor:pointer;
+}
+
+.invite-toggle-track::after{
+  content:"";
+  position:absolute;
+  width:20px;
+  height:20px;
+  left:3px;
+  top:3px;
+  border-radius:50%;
+  background:#fff;
+  transition:transform .2s ease;
+  box-shadow:0 1px 3px #0003;
+}
+
+.invite-toggle input:checked + .invite-toggle-track{
+  background:#648b68;
+}
+
+.invite-toggle input:checked + .invite-toggle-track::after{
+  transform:translateX(20px);
+}
+
+.invite-toggle input:focus-visible + .invite-toggle-track{
+  outline:3px solid #8ebd94;
+  outline-offset:3px;
+}
+
+html[data-theme="dark"] .invite-toggle-row{
+  color:#dce6dc;
+}
+/* Vault — coordinated theme transition */
+html,
+body,
+.app-shell,
+.main-area,
+.sidebar,
+.topbar,
+.mobile-nav,
+.profile-mini,
+.group-row,
+.course-card,
+.panel,
+.resource-types,
+.searchbox,
+.searchbox input,
+.appearance-select,
+.setting-row,
+.empty-state,
+.group-card,
+button,
+input,
+select,
+textarea {
+  transition:
+    background-color 800ms ease,
+    color 800ms ease,
+    border-color 800ms ease,
+    box-shadow 800ms ease;
+}
+
+/* Respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html *,
+  html *::before,
+  html *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+/* Vault — full interface theme transition */
+html[data-theme],
+html[data-theme] body,
+html[data-theme] * ,
+html[data-theme] *::before,
+html[data-theme] *::after {
+  transition:
+    background-color 900ms cubic-bezier(.22,.61,.36,1),
+    color 900ms cubic-bezier(.22,.61,.36,1),
+    border-color 650ms cubic-bezier(.22,.61,.36,1),
+    box-shadow 650ms cubic-bezier(.22,.61,.36,1),
+    fill 650ms cubic-bezier(.22,.61,.36,1),
+    stroke 650ms cubic-bezier(.22,.61,.36,1);
+}
+
+/* Keep transitions accessible */
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme],
+  html[data-theme] *,
+  html[data-theme] *::before,
+  html[data-theme] *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+/* Vault — structural theme dissolve */
+.app-shell {
+  transition: opacity 220ms ease !important;
+}
+
+html.theme-transitioning .app-shell {
+  opacity: 0.58;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell {
+    transition-duration: 0.01ms !important;
+  }
+}
+/* Vault — expressive celestial transformation */
+.theme-celestial {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+}
+
+.celestial-symbol {
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+
+/* Coordinated sun and moon rotation */
+.celestial-symbol {
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+/* Sun rotates clockwise into the crescent */
+.theme-celestial.is-dark .celestial-symbol {
+  animation: sun-to-moon-turn 800ms cubic-bezier(.65,0,.35,1) both;
+}
+
+/* Crescent rotates backwards into the sun */
+.theme-celestial.is-light .celestial-symbol {
+  animation: moon-to-sun-turn 800ms cubic-bezier(.65,0,.35,1) both;
+}
+
+@keyframes sun-to-moon-turn {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  45% {
+    transform: rotate(135deg) scale(.88);
+  }
+  100% {
+    transform: rotate(285deg) scale(1);
+  }
+}
+
+@keyframes moon-to-sun-turn {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  45% {
+    transform: rotate(-135deg) scale(.88);
+  }
+  100% {
+    transform: rotate(-285deg) scale(1);
+  }
+}
+/* Circular shadow sweeps across the disc */
+.moon-shadow {
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.theme-celestial.is-dark .moon-shadow {
+  animation: shadow-reveal-moon 800ms cubic-bezier(.65,0,.35,1) both;
+}
+
+.theme-celestial.is-light .moon-shadow {
+  animation: shadow-reveal-sun 800ms cubic-bezier(.65,0,.35,1) both;
+}
+
+@keyframes shadow-reveal-moon {
+  0% {
+    transform: translate(8px, 0);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes shadow-reveal-sun {
+  0% {
+    transform: translate(0, 0);
+  }
+  100% {
+    transform: translate(8px, 0);
+  }
+}
+/* Retract rays when transitioning from sun to moon */
+.theme-celestial.is-dark .sun-rays {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  animation: rays-retract 1400ms ease-in-out both;
+}
+/* Extend rays as the moon becomes a sun */
+.theme-celestial.is-light .sun-rays {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  animation: rays-extend 1400ms ease-in-out both;
+}
+
+@keyframes rays-retract {
+  0% { transform: scale(1) rotate(0deg); opacity: 1; }
+  45% { transform: scale(.9) rotate(-65deg); opacity: 1; }
+  75% { transform: scale(.65) rotate(-125deg); opacity: .8; }
+  100% { transform: scale(0) rotate(-180deg); opacity: 0; }
+}
+@keyframes rays-extend {
+  0% { transform: scale(0) rotate(-180deg); opacity: 0; }
+  35% { transform: scale(.2) rotate(-130deg); opacity: .3; }
+  70% { transform: scale(.75) rotate(-55deg); opacity: .9; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .celestial-symbol,
+  .celestial-symbol .sun-rays {
+    animation-duration: 0.01ms !important;
+  }
+}
+/* Profile account layout and dark-mode contrast */
+.profile-account-identity{
+  margin:-20px -20px 16px;
+  padding:24px 0 0;
+  background:linear-gradient(110deg,#e6eee1,#f1f2e8 65%,#e5ecdf);
+  border-radius:9px 9px 0 0;
+}
+.profile-account-identity .profile-body{
+  padding:0 20px 16px;
+}
+.profile-account-identity .profile-avatar{
+  margin-top:0;
+}
+.account-connected-details{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  padding-top:14px;
+  border-top:1px solid var(--line);
+}
+.account-connected-details h3{
+  font:700 12px Manrope,sans-serif;
+  margin:0 0 5px;
+}
+.account-connected-details .subheading{
+  overflow-wrap:anywhere;
+}
+.account-connected-details .outline-button{
+  flex-shrink:0;
+}
+.setting-stage-button{
+  border-radius:7px;
+  transition:background .18s ease;
+}
+.setting-stage-button:hover{
+  background:#f4f7f1;
+}
+html[data-theme="dark"] .profile-account-identity{
+  background:linear-gradient(110deg,#26352a,#222d25 65%,#29362b);
+}
+html[data-theme="dark"] .profile-account-identity .profile-avatar{
+  background:#394b3b;
+  color:#e2ecdc;
+  border-color:#26352a;
+}
+html[data-theme="dark"] .account-connected-details{
+  border-top-color:#303d33;
+}
+html[data-theme="dark"] .account-connected-details h3{
+  color:#e8eee8;
+}
+html[data-theme="dark"] .setting-stage-button{
+  background:transparent;
+  color:#e8eee8;
+}
+html[data-theme="dark"] .setting-stage-button:hover{
+  background:#263329;
+}
+html[data-theme="dark"] .setting-stage-button .setting-icon{
+  background:#29372c;
+  color:#b8cbb0;
+}
+html[data-theme="dark"] .setting-stage-button span{
+  color:#b5c2b6;
+}
+/* Profile display-name editing */
+.profile-name-display{
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  flex-wrap:nowrap;
+  gap:9px;
+  margin:10px 0 4px;
+}
+
+.profile-name-display h2{
+  margin:0;
+  text-align:left;
+}
+
+.profile-edit-name{
+  border:0;
+  background:transparent;
+  padding:3px 5px;
+  font-size:11px;
+  font-weight:600;
+  color:var(--green);
+  white-space:nowrap;
+}
+.profile-name-display h2{
+  margin:0;
+}
+
+.profile-edit-name{
+  border:1px solid var(--line);
+  background:transparent;
+  color:var(--muted);
+  border-radius:7px;
+  padding:6px 10px;
+  font:600 12px Manrope,sans-serif;
+  cursor:pointer;
+}
+
+.profile-edit-name:hover{
+  color:var(--ink);
+  background:var(--surface);
+}
+
+.profile-name-editor{
+  width:100%;
+  max-width:320px;
+  margin:10px auto;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+
+.profile-name-editor input{
+  width:100%;
+  box-sizing:border-box;
+  padding:11px 12px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--surface);
+  color:var(--ink);
+  font:inherit;
+}
+
+.profile-name-actions{
+  display:flex;
+  justify-content:center;
+  gap:8px;
+}
+
+.profile-name-actions button:disabled{
+  opacity:.6;
+  cursor:not-allowed;
+}
+
+html[data-theme="dark"] .profile-edit-name{
+  color:#c0cbbf;
+  border-color:#465348;
+}
+
+html[data-theme="dark"] .profile-edit-name:hover{
+  background:#29372c;
+  color:#f0f4ed;
+}
+
+html[data-theme="dark"] .profile-name-editor input{
+  background:#1c2720;
+  border-color:#465348;
+  color:#f0f4ed;
+}
