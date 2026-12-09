@@ -1,4 +1,4 @@
-export type Section = 'Home' | 'Learn' | 'Groups' | 'Schedule' | 'Profile';
+export type Section = 'Home' | 'Learn' | 'Groups' | 'Schedule' | 'Profile' | 'Collections';
 
 export type LearningStage = 'Preclinicals' | 'Clinicals';
 
